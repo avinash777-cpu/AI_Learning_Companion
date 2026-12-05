@@ -1,0 +1,236 @@
+import { useEffect, useMemo } from 'react'
+import {
+  Bar,
+  BarChart,
+  Cell,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import { Flame, LayoutDashboard } from 'lucide-react'
+import { useApp } from '../../context/AppContext'
+import { percent, shortDate, strengthOf } from '../../lib/utils'
+import { PanelShell } from '../../components/PanelShell'
+
+const tooltipStyle = {
+  background: 'rgba(15,26,46,.94)',
+  border: '1px solid rgba(255,255,255,.18)',
+  borderRadius: 12,
+  fontSize: 11,
+  color: '#fff',
+  boxShadow: '0 12px 30px rgba(0,0,0,.45)',
+}
+
+function localISODate(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function heatColor(events: number): string {
+  if (events <= 0) return 'rgba(255,255,255,.06)'
+  if (events === 1) return 'rgba(246,181,109,.35)'
+  if (events === 2) return 'rgba(246,181,109,.55)'
+  if (events === 3) return 'rgba(246,181,109,.72)'
+  return 'rgba(246,181,109,.9)'
+}
+
+export function DashboardPanel() {
+  const { dashboard, dashboardLoading, refreshDashboard, userId, closePanel } = useApp()
+
+  useEffect(() => {
+    if (userId) void refreshDashboard()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId])
+
+  const attempts = dashboard?.attempts ?? []
+  const stats = dashboard?.stats ?? []
+  const activity = dashboard?.activity ?? []
+  const streak = dashboard?.streak ?? 0
+
+  const lineData = attempts.map((attempt) => ({
+    date: shortDate(attempt.created_at),
+    score: Math.round(attempt.score * 100),
+  }))
+
+  const assessedStats = stats.filter((stat) => stat.questions_answered >= 3)
+  const barData = [...assessedStats]
+    .sort((a, b) => a.accuracy - b.accuracy)
+    .map((stat) => ({
+      name: stat.topic?.name ?? 'Topic',
+      accuracy: Math.round(stat.accuracy * 100),
+      strength: strengthOf(stat),
+    }))
+
+  const avgScore =
+    attempts.length > 0 ? attempts.reduce((sum, item) => sum + item.score, 0) / attempts.length : null
+  const mastered = assessedStats.filter((stat) => stat.accuracy >= 0.75).length
+  const weakest = [...assessedStats].sort((a, b) => a.accuracy - b.accuracy)[0]
+
+  const heatmap = useMemo(() => {
+    const byDate = new Map(activity.map((day) => [day.date, day]))
+    const cells: { date: string; events: number; minutes: number }[] = []
+    const cursor = new Date()
+    cursor.setHours(12, 0, 0, 0)
+    cursor.setDate(cursor.getDate() - 83)
+    for (let i = 0; i < 84; i += 1) {
+      const key = localISODate(cursor)
+      const entry = byDate.get(key)
+      cells.push({ date: key, events: entry?.events ?? 0, minutes: entry?.minutes ?? 0 })
+      cursor.setDate(cursor.getDate() + 1)
+    }
+    return cells
+  }, [activity])
+
+  return (
+    <PanelShell title="Dashboard" icon={LayoutDashboard} side="right" wide onClose={closePanel}>
+      {dashboardLoading && !dashboard ? (
+        <p className="text-xs muted">Loading progress…</p>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-2">
+            <div className="stat-tile">
+              <p className="tiny muted">Avg score</p>
+              <p className="mt-1 text-xl font-medium">{avgScore === null ? '—' : percent(avgScore)}</p>
+            </div>
+            <div className="stat-tile">
+              <p className="tiny muted">Quizzes taken</p>
+              <p className="mt-1 text-xl font-medium">{attempts.length}</p>
+            </div>
+            <div className="stat-tile">
+              <p className="tiny muted">Topics mastered</p>
+              <p className="mt-1 text-xl font-medium">{mastered}</p>
+            </div>
+            <div className="stat-tile">
+              <p className="tiny muted">Weakest topic</p>
+              <p className="mt-1 truncate text-sm font-medium" title={weakest?.topic?.name}>
+                {weakest?.topic?.name ?? '—'}
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-2 text-xs font-medium">Score over time</h3>
+            {lineData.length === 0 ? (
+              <p className="text-xs muted">Take a quiz to start your trend.</p>
+            ) : (
+              <div style={{ height: 132 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={lineData} margin={{ top: 6, right: 6, bottom: 0, left: -22 }}>
+                    <XAxis
+                      dataKey="date"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: 'rgba(255,255,255,.5)', fontSize: 9 }}
+                      interval="preserveStartEnd"
+                    />
+                    <YAxis hide domain={[0, 100]} />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      labelStyle={{ color: 'rgba(255,255,255,.6)' }}
+                      itemStyle={{ color: '#fff' }}
+                      formatter={(value) => [`${value}%`, 'Score']}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="score"
+                      stroke="var(--amber)"
+                      strokeWidth={2}
+                      dot={{ r: 2.5, fill: 'var(--amber)', strokeWidth: 0 }}
+                      activeDot={{ r: 4, fill: 'var(--amber)' }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <h3 className="mb-2 text-xs font-medium">Topic accuracy</h3>
+            {barData.length === 0 ? (
+              <p className="text-xs muted">Assess at least 3 questions per topic to compare.</p>
+            ) : (
+              <div style={{ height: Math.max(130, barData.length * 28) }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={barData}
+                    layout="vertical"
+                    margin={{ top: 0, right: 8, bottom: 0, left: 0 }}
+                    barCategoryGap={6}
+                  >
+                    <XAxis type="number" hide domain={[0, 100]} />
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      width={78}
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: 'rgba(255,255,255,.66)', fontSize: 9 }}
+                    />
+                    <Tooltip
+                      contentStyle={tooltipStyle}
+                      itemStyle={{ color: '#fff' }}
+                      cursor={{ fill: 'rgba(255,255,255,.05)' }}
+                      formatter={(value) => [`${value}%`, 'Accuracy']}
+                    />
+                    <Bar dataKey="accuracy" radius={[0, 5, 5, 0]}>
+                      {barData.map((entry) => (
+                        <Cell
+                          key={entry.name}
+                          fill={
+                            entry.strength === 'strong'
+                              ? 'var(--strong)'
+                              : entry.strength === 'moderate'
+                                ? 'var(--moderate)'
+                                : 'var(--weak)'
+                          }
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-xs font-medium">Activity</h3>
+              <span
+                className="flex items-center gap-1 text-xs"
+                style={{ color: streak > 0 ? 'var(--amber)' : 'var(--text-dim)' }}
+              >
+                <Flame size={13} strokeWidth={1.5} />
+                {streak} day{streak === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div
+              className="grid gap-[3px]"
+              style={{ gridTemplateRows: 'repeat(7, 1fr)', gridAutoFlow: 'column' }}
+              role="img"
+              aria-label={`Study activity for the last 12 weeks. Current streak ${streak} days.`}
+            >
+              {heatmap.map((cell) => (
+                <div
+                  key={cell.date}
+                  title={`${cell.date} · ${cell.events} events · ${cell.minutes} min`}
+                  style={{
+                    width: '100%',
+                    aspectRatio: '1 / 1',
+                    borderRadius: 3,
+                    background: heatColor(cell.events),
+                  }}
+                />
+              ))}
+            </div>
+            <p className="tiny muted mt-2">Last 12 weeks</p>
+          </div>
+        </div>
+      )}
+    </PanelShell>
+  )
+}

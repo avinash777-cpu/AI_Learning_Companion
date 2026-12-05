@@ -1,0 +1,435 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import type { ReactNode } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { ToastViewport } from '../components/Toasts'
+import { isSupabaseConfigured, supabase } from '../lib/supabase'
+import type {
+  DashboardData,
+  DocumentRow,
+  Roadmap,
+  StudyDay,
+  Topic,
+  TopicStat,
+} from '../lib/types'
+
+export type PanelKey = 'ask' | 'quiz' | 'gaps' | 'roadmap' | 'dashboard' | null
+
+export interface ToastItem {
+  id: string
+  type: 'success' | 'error' | 'info'
+  message: string
+}
+
+interface AppContextValue {
+  configured: boolean
+  session: Session | null
+  userId: string | null
+  authLoading: boolean
+  documents: DocumentRow[]
+  activeDocId: string | null
+  activeDocument: DocumentRow | null
+  topics: Topic[]
+  topicStats: TopicStat[]
+  roadmap: Roadmap | null
+  dashboard: DashboardData | null
+  dashboardLoading: boolean
+  panel: PanelKey
+  quizTopicId: string | null
+  openPanel: (panel: Exclude<PanelKey, null>, options?: { topicId?: string }) => void
+  closePanel: () => void
+  setActiveDoc: (id: string) => void
+  signOut: () => Promise<void>
+  addToast: (type: ToastItem['type'], message: string) => void
+  dismissToast: (id: string) => void
+  refreshDocuments: () => Promise<DocumentRow[]>
+  refreshTopics: (docId?: string | null) => Promise<void>
+  refreshStats: () => Promise<void>
+  refreshRoadmap: () => Promise<void>
+  refreshDashboard: () => Promise<void>
+  refreshAll: () => Promise<void>
+}
+
+const AppContext = createContext<AppContextValue | null>(null)
+
+function localISODate(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function computeStreak(activity: StudyDay[]): number {
+  const active = new Set(activity.filter((day) => day.events > 0).map((day) => day.date))
+  if (active.size === 0) return 0
+
+  const cursor = new Date()
+  cursor.setHours(12, 0, 0, 0)
+  if (!active.has(localISODate(cursor))) {
+    cursor.setDate(cursor.getDate() - 1)
+    if (!active.has(localISODate(cursor))) return 0
+  }
+
+  let streak = 0
+  while (active.has(localISODate(cursor))) {
+    streak += 1
+    cursor.setDate(cursor.getDate() - 1)
+  }
+  return streak
+}
+
+let dashboardCache: { userId: string; at: number; data: DashboardData } | null = null
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<Session | null>(null)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [documents, setDocuments] = useState<DocumentRow[]>([])
+  const [activeDocId, setActiveDocId] = useState<string | null>(null)
+  const [topics, setTopics] = useState<Topic[]>([])
+  const [topicStats, setTopicStats] = useState<TopicStat[]>([])
+  const [roadmap, setRoadmap] = useState<Roadmap | null>(null)
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null)
+  const [dashboardLoading, setDashboardLoading] = useState(false)
+  const [panel, setPanel] = useState<PanelKey>(null)
+  const [quizTopicId, setQuizTopicId] = useState<string | null>(null)
+  const [toasts, setToasts] = useState<ToastItem[]>([])
+  const toastTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+
+  const userId = session?.user.id ?? null
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((current) => current.filter((toast) => toast.id !== id))
+    const timer = toastTimers.current[id]
+    if (timer) {
+      clearTimeout(timer)
+      delete toastTimers.current[id]
+    }
+  }, [])
+
+  const addToast = useCallback(
+    (type: ToastItem['type'], message: string) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      setToasts((current) => [...current.slice(-3), { id, type, message }])
+      toastTimers.current[id] = setTimeout(() => dismissToast(id), type === 'error' ? 7000 : 4200)
+    },
+    [dismissToast],
+  )
+
+  useEffect(() => {
+    return () => {
+      Object.values(toastTimers.current).forEach(clearTimeout)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setAuthLoading(false)
+      return
+    }
+
+    let active = true
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return
+        setSession(data.session)
+        setAuthLoading(false)
+      })
+      .catch(() => {
+        if (active) setAuthLoading(false)
+      })
+
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession)
+      setAuthLoading(false)
+    })
+
+    return () => {
+      active = false
+      subscription.subscription.unsubscribe()
+    }
+  }, [])
+
+  const refreshDocuments = useCallback(async (): Promise<DocumentRow[]> => {
+    if (!userId) return []
+    const { data, error } = await supabase
+      .from('documents')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+    if (error) {
+      addToast('error', error.message)
+      return []
+    }
+    const rows = (data ?? []) as DocumentRow[]
+    setDocuments(rows)
+    setActiveDocId((current) => {
+      if (current && rows.some((row) => row.id === current)) return current
+      const ready = rows.find((row) => row.status === 'ready') ?? rows[0]
+      return ready?.id ?? null
+    })
+    return rows
+  }, [userId, addToast])
+
+  const refreshTopics = useCallback(
+    async (docId?: string | null) => {
+      if (!userId) return
+      const target = docId === undefined ? activeDocId : docId
+      if (!target) {
+        setTopics([])
+        return
+      }
+      const { data, error } = await supabase
+        .from('topics')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('document_id', target)
+        .order('created_at', { ascending: true })
+      if (error) {
+        addToast('error', error.message)
+        return
+      }
+      setTopics((data ?? []) as Topic[])
+    },
+    [userId, activeDocId, addToast],
+  )
+
+  const refreshStats = useCallback(async () => {
+    if (!userId) return
+    const { data, error } = await supabase
+      .from('topic_stats')
+      .select('*')
+      .eq('user_id', userId)
+    if (error) {
+      addToast('error', error.message)
+      return
+    }
+    setTopicStats(
+      ((data ?? []) as TopicStat[]).map((stat) => ({
+        ...stat,
+        questions_answered: Number(stat.questions_answered),
+        correct_count: Number(stat.correct_count),
+        accuracy: Number(stat.accuracy),
+      })),
+    )
+  }, [userId, addToast])
+
+  const refreshRoadmap = useCallback(async () => {
+    if (!userId) return
+    let query = supabase.from('roadmaps').select('*').eq('user_id', userId)
+    if (activeDocId) query = query.eq('document_id', activeDocId)
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(1)
+    if (error) {
+      addToast('error', error.message)
+      return
+    }
+    setRoadmap(((data?.[0] as Roadmap | undefined) ?? null))
+  }, [userId, activeDocId, addToast])
+
+  const refreshDashboard = useCallback(async () => {
+    if (!userId) return
+    const cached =
+      dashboardCache?.userId === userId && Date.now() - dashboardCache.at < 30_000
+        ? dashboardCache.data
+        : null
+    if (cached) setDashboard(cached)
+    setDashboardLoading(!cached)
+    try {
+      const since = new Date()
+      since.setDate(since.getDate() - 120)
+      const [attemptsRes, statsRes, activityRes, topicsRes] = await Promise.all([
+        supabase
+          .from('attempts')
+          .select('score, created_at')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: true }),
+        supabase.from('topic_stats').select('*').eq('user_id', userId),
+        supabase
+          .from('study_activity')
+          .select('date, minutes, events')
+          .eq('user_id', userId)
+          .gte('date', localISODate(since))
+          .order('date', { ascending: true }),
+        supabase.from('topics').select('*').eq('user_id', userId),
+      ])
+
+      const firstError =
+        attemptsRes.error ?? statsRes.error ?? activityRes.error ?? topicsRes.error
+      if (firstError) {
+        addToast('error', firstError.message)
+        return
+      }
+
+      const topicMap = new Map(((topicsRes.data ?? []) as Topic[]).map((topic) => [topic.id, topic]))
+      const stats = ((statsRes.data ?? []) as TopicStat[]).map((stat) => ({
+        ...stat,
+        questions_answered: Number(stat.questions_answered),
+        correct_count: Number(stat.correct_count),
+        accuracy: Number(stat.accuracy),
+        topic: topicMap.get(stat.topic_id) ?? null,
+      }))
+      const activity = ((activityRes.data ?? []) as StudyDay[]).map((day) => ({
+        ...day,
+        minutes: Number(day.minutes),
+        events: Number(day.events),
+      }))
+
+      const next: DashboardData = {
+        attempts: ((attemptsRes.data ?? []) as { score: number; created_at: string }[]).map(
+          (attempt) => ({ ...attempt, score: Number(attempt.score) }),
+        ),
+        stats,
+        activity,
+        streak: computeStreak(activity),
+      }
+      dashboardCache = { userId, at: Date.now(), data: next }
+      setDashboard(next)
+    } finally {
+      setDashboardLoading(false)
+    }
+  }, [userId, addToast])
+
+  const refreshAll = useCallback(async () => {
+    const statsPromise = refreshStats()
+    const rows = await refreshDocuments()
+    const target = activeDocId ?? rows.find((row) => row.status === 'ready')?.id ?? rows[0]?.id ?? null
+    await Promise.all([refreshTopics(target), refreshRoadmap(), statsPromise])
+  }, [refreshDocuments, refreshTopics, refreshStats, refreshRoadmap, activeDocId])
+
+  useEffect(() => {
+    if (!userId) {
+      setDocuments([])
+      setTopics([])
+      setTopicStats([])
+      setRoadmap(null)
+      setDashboard(null)
+      setActiveDocId(null)
+      setPanel(null)
+      return
+    }
+    void refreshAll()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId])
+
+  useEffect(() => {
+    if (!userId) return
+    void refreshTopics(activeDocId)
+    void refreshRoadmap()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDocId, userId])
+
+  useEffect(() => {
+    if (!userId) return
+    const hasPending = documents.some(
+      (doc) => doc.status === 'processing' || doc.status === 'uploading',
+    )
+    if (!hasPending) return
+    const interval = setInterval(() => {
+      void refreshDocuments().then((rows) => {
+        const readyIds = new Set(rows.filter((row) => row.status === 'ready').map((row) => row.id))
+        if (activeDocId && readyIds.has(activeDocId)) void refreshTopics(activeDocId)
+      })
+    }, 4000)
+    return () => clearInterval(interval)
+  }, [documents, userId, refreshDocuments, refreshTopics, activeDocId])
+
+  const openPanel = useCallback(
+    (nextPanel: Exclude<PanelKey, null>, options?: { topicId?: string }) => {
+      setQuizTopicId(options?.topicId ?? null)
+      setPanel(nextPanel)
+      if (nextPanel === 'dashboard') void refreshDashboard()
+    },
+    [refreshDashboard],
+  )
+
+  const closePanel = useCallback(() => setPanel(null), [])
+
+  const setActiveDoc = useCallback((id: string) => setActiveDocId(id), [])
+
+  const signOut = useCallback(async () => {
+    await supabase.auth.signOut()
+  }, [])
+
+  const activeDocument = useMemo(
+    () => documents.find((doc) => doc.id === activeDocId) ?? null,
+    [documents, activeDocId],
+  )
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      configured: isSupabaseConfigured,
+      session,
+      userId,
+      authLoading,
+      documents,
+      activeDocId,
+      activeDocument,
+      topics,
+      topicStats,
+      roadmap,
+      dashboard,
+      dashboardLoading,
+      panel,
+      quizTopicId,
+      openPanel,
+      closePanel,
+      setActiveDoc,
+      signOut,
+      addToast,
+      dismissToast,
+      refreshDocuments,
+      refreshTopics,
+      refreshStats,
+      refreshRoadmap,
+      refreshDashboard,
+      refreshAll,
+    }),
+    [
+      session,
+      userId,
+      authLoading,
+      documents,
+      activeDocId,
+      activeDocument,
+      topics,
+      topicStats,
+      roadmap,
+      dashboard,
+      dashboardLoading,
+      panel,
+      quizTopicId,
+      openPanel,
+      closePanel,
+      setActiveDoc,
+      signOut,
+      addToast,
+      dismissToast,
+      refreshDocuments,
+      refreshTopics,
+      refreshStats,
+      refreshRoadmap,
+      refreshDashboard,
+      refreshAll,
+    ],
+  )
+
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      <ToastViewport toasts={toasts} onDismiss={dismissToast} />
+    </AppContext.Provider>
+  )
+}
+
+export function useApp(): AppContextValue {
+  const context = useContext(AppContext)
+  if (!context) throw new Error('useApp must be used within AppProvider')
+  return context
+}

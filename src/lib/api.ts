@@ -1,0 +1,134 @@
+import { supabase } from './supabase'
+import type { Quiz, Source, SubmitResult } from './types'
+
+const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
+
+async function authHeaders(): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession()
+  const token = data.session?.access_token
+  if (!token) throw new Error('Please sign in first.')
+  return {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  }
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: string; message?: string }
+    return body.error ?? body.message ?? `Request failed (${response.status})`
+  } catch {
+    return `Request failed (${response.status})`
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = await authHeaders()
+  const response = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: { ...headers, ...(init.headers ?? {}) },
+  })
+  if (!response.ok) throw new Error(await errorMessage(response))
+  return (await response.json()) as T
+}
+
+export const api = {
+  processDocument(documentId: string) {
+    return request<{ ok: true; topics: number; chunks: number }>('/api/documents/process', {
+      method: 'POST',
+      body: JSON.stringify({ documentId }),
+    })
+  },
+
+  generateQuiz(input: {
+    documentId: string
+    topicId?: string | null
+    count: number
+    difficulty: 'easy' | 'medium' | 'hard'
+  }) {
+    return request<Quiz>('/api/quizzes/generate', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+
+  submitQuiz(quizId: string, answers: { questionId: string; answer: string }[]) {
+    return request<SubmitResult>(`/api/quizzes/${quizId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    })
+  },
+
+  generateRoadmap(documentId: string) {
+    return request<{ id: string }>('/api/roadmap/generate', {
+      method: 'POST',
+      body: JSON.stringify({ documentId }),
+    })
+  },
+
+  async streamChat(
+    input: { documentId: string; question: string },
+    handlers: {
+      onToken: (token: string) => void
+      onSources: (sources: Source[]) => void
+      onDone: () => void
+      onError: (message: string) => void
+    },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const headers = await authHeaders()
+    const response = await fetch(`${BASE}/api/chat`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(input),
+      signal,
+    })
+
+    if (!response.ok || !response.body) {
+      throw new Error(await errorMessage(response))
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const events = buffer.split('\n\n')
+        buffer = events.pop() ?? ''
+
+        for (const event of events) {
+          const line = event.split('\n').find((l) => l.startsWith('data:'))
+          if (!line) continue
+          const payload = line.slice(5).trim()
+          if (!payload) continue
+          if (payload === '[DONE]') {
+            handlers.onDone()
+            continue
+          }
+          try {
+            const parsed = JSON.parse(payload) as {
+              type?: string
+              token?: string
+              sources?: Source[]
+              message?: string
+            }
+            if (parsed.type === 'token' && parsed.token) handlers.onToken(parsed.token)
+            else if (parsed.type === 'sources' && parsed.sources) handlers.onSources(parsed.sources)
+            else if (parsed.type === 'error' && parsed.message) handlers.onError(parsed.message)
+            else if (parsed.type === 'done') handlers.onDone()
+          } catch {
+            // Ignore malformed keep-alive frames.
+          }
+        }
+      }
+      handlers.onDone()
+    } catch (error) {
+      if ((error as Error).name === 'AbortError') return
+      handlers.onError((error as Error).message)
+    }
+  },
+}
