@@ -18,7 +18,7 @@
     rgba(12, 18, 32, 0.28);
   --glass-border: rgba(255, 255, 255, 0.26);
   --glass-radius: 28px;
-  --rail-top: clamp(150px, 22vh, 230px);
+  --rail-top: 78px;
   --dock-clearance: 120px;
   --font-heading: 'HelveticaNowDisplay-Medium', 'Helvetica Neue', Arial, sans-serif;
   --font-body: 'HelveticaNowDisplayW01-Rg', 'Helvetica Neue', Arial, sans-serif;
@@ -415,8 +415,8 @@ html[data-perf='lite'] .top-bar-menu {
 
 .rail {
   position: fixed;
-  top: calc(var(--rail-top) - 56px);
-  max-height: calc(100vh - var(--rail-top) - var(--dock-clearance, 120px));
+  top: calc(var(--rail-top) - 60px);
+  bottom: 112px;
   width: calc(clamp(210px, 22vw, 330px) + 112px);
   display: flex;
   flex-direction: column;
@@ -434,7 +434,7 @@ html[data-perf='lite'] .top-bar-menu {
 
 .rail-left {
   left: calc(clamp(14px, 2.2vw, 34px) - 56px);
-  max-height: calc(100vh - var(--rail-top) - 250px);
+  bottom: 230px;
 }
 
 .rail-right {
