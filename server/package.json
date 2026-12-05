@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/avinash777-cpu/ai-assistant.git"
+    "url": "https://github.com/avinash777-cpu/AI_Learning_Companion.git"
   },
   "main": "dist/index.js",
   "scripts": {

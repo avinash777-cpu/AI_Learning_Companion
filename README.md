@@ -22,7 +22,7 @@ LLM: NVIDIA NIM (OpenAI-compatible)
 ## Setup
 
 1. Clone the repo:
-   `git clone https://github.com/avinash777-cpu/ai-assistant.git`
+   `git clone https://github.com/avinash777-cpu/AI_Learning_Companion.git`
 2. Copy the environment examples and fill in your keys:
    `cp .env.example .env` and `cp server/.env.example server/.env`
 3. Run the Supabase migrations in `supabase/migrations/*.sql` in the Supabase SQL editor.
