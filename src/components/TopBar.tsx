@@ -6,7 +6,12 @@ import { useApp } from '../context/AppContext'
 export function TopBar() {
   const { session, signOut } = useApp()
   const [open, setOpen] = useState(false)
-  const [menuRect, setMenuRect] = useState<{ top: number; left: number; width: number } | null>(null)
+  const [menuRect, setMenuRect] = useState<{
+    top: number
+    left: number
+    width: number
+    caretRight: number
+  } | null>(null)
   const avatarRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
@@ -20,12 +25,14 @@ export function TopBar() {
     if (!open || !avatarRef.current) return
     const r = avatarRef.current.getBoundingClientRect()
     const viewportWidth = window.innerWidth
-    const width = Math.min(220, Math.max(160, viewportWidth - 24))
+    const width = Math.min(248, Math.max(160, viewportWidth - 24))
     let left = r.right - width
     if (left < 12) left = 12
     if (left + width > viewportWidth - 12) left = viewportWidth - width - 12
     if (left < 12) left = 12
-    setMenuRect({ top: r.bottom + 10, left, width })
+    const popupRight = left + width
+    const caretRight = popupRight - (r.left + r.width / 2)
+    setMenuRect({ top: r.bottom + 10, left, width, caretRight })
   }, [open])
 
   // Reposition on window resize while open.
@@ -35,12 +42,14 @@ export function TopBar() {
       if (!avatarRef.current) return
       const r = avatarRef.current.getBoundingClientRect()
       const viewportWidth = window.innerWidth
-      const width = Math.min(220, Math.max(160, viewportWidth - 24))
+      const width = Math.min(248, Math.max(160, viewportWidth - 24))
       let left = r.right - width
       if (left < 12) left = 12
       if (left + width > viewportWidth - 12) left = viewportWidth - width - 12
       if (left < 12) left = 12
-      setMenuRect({ top: r.bottom + 10, left, width })
+      const popupRight = left + width
+      const caretRight = popupRight - (r.left + r.width / 2)
+      setMenuRect({ top: r.bottom + 10, left, width, caretRight })
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
@@ -79,15 +88,7 @@ export function TopBar() {
         <button
           ref={avatarRef}
           type="button"
-          className="glass flex h-10 w-10 items-center justify-center rounded-full text-sm font-medium"
-          style={{
-            position: 'fixed',
-            top: '18px',
-            right: 'clamp(16px, 2.4vw, 34px)',
-            zIndex: 70,
-            pointerEvents: 'auto',
-            borderRadius: 999,
-          }}
+          className={`glass avatar-btn glass-radius-circle ${open ? 'open' : ''}`}
           aria-label="Account menu"
           aria-haspopup="menu"
           aria-expanded={open}
@@ -102,7 +103,7 @@ export function TopBar() {
         createPortal(
           <div
             ref={menuRef}
-            className="glass top-bar-menu"
+            className="glass top-bar-menu glass-radius-22"
             role="menu"
             id={menuId}
             style={{
@@ -111,26 +112,30 @@ export function TopBar() {
               pointerEvents: 'auto',
               ...(menuRect
                 ? { top: menuRect.top, left: menuRect.left, width: menuRect.width }
-                : { top: 0, left: 0, width: 220 }),
-              background: 'rgba(12,18,32,0.78)',
-              WebkitBackdropFilter: 'blur(14px)',
-              backdropFilter: 'blur(14px)',
-              animation: 'menu-in 140ms ease-out',
+                : { top: 0, left: 0, width: 248 }),
+              padding: 14,
             }}
           >
-            <div className="truncate px-3 py-2 text-xs muted" title={email}>
-              {email}
+            <div className="menu-caret" aria-hidden="true" />
+            <div className="menu-header">
+              <div className="menu-avatar">{initial}</div>
+              <div className="menu-meta">
+                <div className="menu-label">Signed in as</div>
+                <div className="menu-email" title={email}>
+                  {email}
+                </div>
+              </div>
             </div>
-            <hr className="divider" />
+            <hr className="menu-divider" aria-hidden="true" />
             <button
               type="button"
               role="menuitem"
-              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-white/10"
+              className="menu-signout"
               onClick={() => {
                 void handleSignOut()
               }}
             >
-              <LogOut size={15} strokeWidth={1.5} />
+              <LogOut size={15} strokeWidth={1.5} aria-hidden="true" />
               Sign out
             </button>
           </div>,
