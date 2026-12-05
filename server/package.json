@@ -3,6 +3,12 @@
   "private": true,
   "version": "1.0.0",
   "description": "Express + TypeScript API for AI Assistant",
+  "author": "Marumudi Avinash <avinashmarumudi89@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/avinash777-cpu/ai-assistant.git"
+  },
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
