@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { complete, extractJson } from './llm'
+import { completeJson } from './llm'
 import { HttpError } from './http'
 
 export interface QuizChunk {
@@ -106,74 +106,64 @@ export async function generateQuestions(
     context,
   ].join('\n')
 
-  let lastError: unknown = null
-
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const prompt =
-      attempt === 0
-        ? basePrompt
-        : `${basePrompt}\n\nIMPORTANT: Your previous response was not valid JSON. Return ONLY the JSON object.`
-
-    try {
-      const content = await complete(
-        [
-          {
-            role: 'system',
-            content:
-              'You are an exam writer. You output strict JSON only, never prose or markdown fences.',
-          },
-          { role: 'user', content: prompt },
-        ],
-        { temperature: attempt === 0 ? 0.4 : 0.1, maxTokens: 2600 },
-      )
-
-      const parsed = quizSchema.safeParse(extractJson(content))
-      if (!parsed.success) {
-        lastError = parsed.error
-        continue
-      }
-
-      const valid: GeneratedQuestion[] = []
-      for (const question of parsed.data.questions) {
-        if (question.type === 'mcq') {
-          if (!question.options || question.options.length !== 4) continue
-          if (question.correctIndex == null) continue
-        }
-
-        let topicId =
-          question.topicId && validTopicIds.has(question.topicId) ? question.topicId : null
-        if (!topicId && question.sourcePage != null) {
-          const byPage = topicByPage.get(question.sourcePage)
-          if (byPage && validTopicIds.has(byPage)) topicId = byPage
-        }
-        if (!topicId && preferredTopicId && validTopicIds.has(preferredTopicId)) {
-          topicId = preferredTopicId
-        }
-        if (!topicId && dominantTopic && validTopicIds.has(dominantTopic)) {
-          topicId = dominantTopic
-        }
-
-        valid.push({
-          question: question.question.trim(),
-          type: question.type,
-          options: question.type === 'mcq' ? (question.options ?? null) : null,
-          correctIndex: question.type === 'mcq' ? (question.correctIndex ?? null) : null,
-          referenceAnswer: question.referenceAnswer.trim(),
-          explanation: question.explanation.trim(),
-          topicId,
-          sourcePage: question.sourcePage ?? null,
-        })
-
-        if (valid.length >= count) break
-      }
-
-      if (valid.length > 0) return valid
-      lastError = new Error('No valid questions in model response')
-    } catch (error) {
-      lastError = error
-    }
+  let data: z.infer<typeof quizSchema>
+  try {
+    data = await completeJson(
+      [
+        {
+          role: 'system',
+          content:
+            'You are an exam writer. You output strict JSON only, never prose or markdown fences.',
+        },
+        { role: 'user', content: basePrompt },
+      ],
+      quizSchema,
+      { temperature: 0.2, maxTokens: 2600 },
+    )
+  } catch {
+    throw new HttpError(
+      502,
+      'The model could not generate valid questions. Please try again.',
+    )
   }
 
-  const detail = lastError instanceof Error ? ` ${lastError.message}` : ''
-  throw new HttpError(502, `The model could not generate valid questions. Please try again.${detail}`)
+  const valid: GeneratedQuestion[] = []
+  for (const question of data.questions) {
+    if (question.type === 'mcq') {
+      if (!question.options || question.options.length !== 4) continue
+      if (question.correctIndex == null) continue
+    }
+
+    let topicId =
+      question.topicId && validTopicIds.has(question.topicId) ? question.topicId : null
+    if (!topicId && question.sourcePage != null) {
+      const byPage = topicByPage.get(question.sourcePage)
+      if (byPage && validTopicIds.has(byPage)) topicId = byPage
+    }
+    if (!topicId && preferredTopicId && validTopicIds.has(preferredTopicId)) {
+      topicId = preferredTopicId
+    }
+    if (!topicId && dominantTopic && validTopicIds.has(dominantTopic)) {
+      topicId = dominantTopic
+    }
+
+    valid.push({
+      question: question.question.trim(),
+      type: question.type,
+      options: question.type === 'mcq' ? (question.options ?? null) : null,
+      correctIndex: question.type === 'mcq' ? (question.correctIndex ?? null) : null,
+      referenceAnswer: question.referenceAnswer.trim(),
+      explanation: question.explanation.trim(),
+      topicId,
+      sourcePage: question.sourcePage ?? null,
+    })
+
+    if (valid.length >= count) break
+  }
+
+  if (valid.length > 0) return valid
+  throw new HttpError(
+    502,
+    'The model could not generate valid questions. Please try again.',
+  )
 }

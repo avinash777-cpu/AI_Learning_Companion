@@ -46,12 +46,18 @@ documentsRouter.post(
         throw new HttpError(400, 'Could not download the uploaded PDF. Try uploading it again.')
       }
 
-      const buffer = Buffer.from(await file.arrayBuffer())
+      const arrayBuffer = await file.arrayBuffer()
+      const buffer = Buffer.concat([Buffer.from(arrayBuffer)])
       if (buffer.byteLength > env.MAX_PDF_BYTES) {
         throw new HttpError(400, `That PDF is larger than the ${env.MAX_UPLOAD_MB} MB limit.`)
       }
 
-      const pages = await extractPdfPages(buffer)
+      let pages: Awaited<ReturnType<typeof extractPdfPages>>
+      try {
+        pages = await extractPdfPages(buffer)
+      } catch {
+        throw new HttpError(400, 'This PDF could not be read.')
+      }
       const fullText = pages.map((page) => page.text).join('\n')
       if (fullText.replace(/\s/g, '').length < 40) {
         throw new HttpError(

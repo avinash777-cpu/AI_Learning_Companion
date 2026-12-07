@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { complete, extractJson } from './llm'
+import { completeJson } from './llm'
 import { HttpError } from './http'
 import type { TextChunk } from './pdf'
 
@@ -49,29 +49,23 @@ export async function extractTopics(fullText: string): Promise<TopicSpec[]> {
     sample,
   ].join('\n')
 
-  const content = await complete(
-    [
-      { role: 'system', content: 'You output strict JSON only, with no prose or code fences.' },
-      { role: 'user', content: prompt },
-    ],
-    { temperature: 0.1, maxTokens: 1400 },
-  )
-
-  let raw: unknown
+  let data: z.infer<typeof topicsSchema>
   try {
-    raw = extractJson(content)
+    data = await completeJson(
+      [
+        { role: 'system', content: 'You output strict JSON only, with no prose or code fences.' },
+        { role: 'user', content: prompt },
+      ],
+      topicsSchema,
+      { temperature: 0.2, maxTokens: 2000 },
+    )
   } catch {
     throw new HttpError(502, 'The model returned malformed topics. Please retry processing.')
   }
 
-  const parsed = topicsSchema.safeParse(raw)
-  if (!parsed.success) {
-    throw new HttpError(502, 'The model returned an invalid topic list. Please retry processing.')
-  }
-
   const seen = new Set<string>()
   const topics: TopicSpec[] = []
-  for (const topic of parsed.data.topics) {
+  for (const topic of data.topics) {
     const key = topic.name.trim().toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
@@ -154,20 +148,18 @@ export async function assignChunks(
   ].join('\n')
 
   try {
-    const content = await complete(
+    const data = await completeJson(
       [
         { role: 'system', content: 'You output strict JSON only, with no prose.' },
         { role: 'user', content: prompt },
       ],
-      { temperature: 0, maxTokens: 2200 },
+      assignmentSchema,
+      { temperature: 0.2, maxTokens: 2200 },
     )
-    const parsed = assignmentSchema.safeParse(extractJson(content))
-    if (parsed.success) {
-      for (const assignment of parsed.data.assignments) {
-        if (assignment.index < 0 || assignment.index >= limited.length) continue
-        const topic = topics[assignment.topicIndex]
-        if (topic) result[assignment.index] = topic.id
-      }
+    for (const assignment of data.assignments) {
+      if (assignment.index < 0 || assignment.index >= limited.length) continue
+      const topic = topics[assignment.topicIndex]
+      if (topic) result[assignment.index] = topic.id
     }
   } catch {
     // Fall through to keyword assignment below.

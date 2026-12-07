@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { Router } from 'express'
 import { z } from 'zod'
 import { HttpError, asyncHandler, requireUserId } from '../lib/http'
-import { complete, extractJson } from '../lib/llm'
+import { completeJson } from '../lib/llm'
 import { supabaseAdmin } from '../lib/supabase'
 
 export const roadmapRouter = Router()
@@ -196,7 +196,7 @@ roadmapRouter.post(
     let steps: RoadmapStep[] = []
 
     try {
-      const content = await complete(
+      const data = await completeJson(
         [
           {
             role: 'system',
@@ -204,12 +204,11 @@ roadmapRouter.post(
           },
           { role: 'user', content: prompt },
         ],
-        { temperature: 0.3, maxTokens: 2000 },
+        roadmapSchema,
+        { temperature: 0.2, maxTokens: 2000 },
       )
-      const parsed = roadmapSchema.safeParse(extractJson(content))
-      if (parsed.success) {
-        const validIds = new Set(candidateIds)
-        steps = parsed.data.steps.map((step, index) => {
+      const validIds = new Set(candidateIds)
+      steps = data.steps.map((step, index) => {
           const fallbackTopicId = candidates[index]?.topic.id ?? null
           const topicId =
             step.topicId && validIds.has(step.topicId) ? step.topicId : fallbackTopicId
@@ -225,7 +224,6 @@ roadmapRouter.post(
             done: false,
           }
         })
-      }
     } catch {
       // Fall through to a deterministic roadmap.
     }

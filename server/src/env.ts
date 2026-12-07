@@ -26,7 +26,7 @@ export const env = {
   LLM_API_KEY: required('LLM_API_KEY'),
   LLM_MODEL: process.env.LLM_MODEL ?? 'meta/llama-3.1-70b-instruct',
   EMBED_MODEL: process.env.EMBED_MODEL ?? 'nvidia/nv-embedqa-e5-v5',
-  EMBED_DIM: Number(process.env.EMBED_DIM ?? 1024),
+  EMBED_DIMENSIONS: Number(process.env.EMBED_DIMENSIONS ?? 1024),
   CLIENT_ORIGIN: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
   MAX_UPLOAD_MB: maxUploadMb,
   MAX_PDF_BYTES: maxUploadMb * 1024 * 1024,
