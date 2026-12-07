@@ -34,3 +34,6 @@ server/uploads
 *.njsproj
 *.sln
 *.sw?
+
+# QA
+reports/
