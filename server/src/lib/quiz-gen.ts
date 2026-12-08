@@ -59,6 +59,48 @@ function buildContext(chunks: QuizChunk[]): string {
   return lines.join('\n\n')
 }
 
+const batchSchema = z.object({
+  questions: z.array(rawQuestionSchema).min(1).max(6),
+})
+
+function buildPrompt(batchSize: number, difficulty: string, topicList: string, context: string): string {
+  return [
+    `Generate exactly ${batchSize} study questions from the context below.`,
+    `Difficulty: ${difficulty}.`,
+    'Mix multiple-choice (type "mcq") and short-answer (type "short") questions.',
+    'Rules:',
+    '- Every question must be answerable from the context only.',
+    '- MCQ questions need exactly 4 options and one correctIndex from 0 to 3.',
+    '- Short questions must include a concise referenceAnswer.',
+    '- Every question needs an explanation and the sourcePage where the answer appears.',
+    '- topicId must be one of the topic ids listed below, or null.',
+    'Return ONLY JSON in this shape:',
+    '{"questions":[{"question":"...","type":"mcq","options":["a","b","c","d"],"correctIndex":0,',
+    '"referenceAnswer":"...","explanation":"...","topicId":"<uuid or null>","sourcePage":3}]}',
+    '',
+    'TOPICS:',
+    topicList,
+    '',
+    'CONTEXT:',
+    context,
+  ].join('\n')
+}
+
+async function generateBatch(prompt: string): Promise<z.infer<typeof quizSchema>['questions']> {
+  const data = await completeJson(
+    [
+      {
+        role: 'system',
+        content: 'You are an exam writer. You output strict JSON only, never prose or markdown fences.',
+      },
+      { role: 'user', content: prompt },
+    ],
+    batchSchema,
+    { temperature: 0.2, maxTokens: 1400, timeoutMs: 90000 },
+  )
+  return data.questions
+}
+
 export async function generateQuestions(
   chunks: QuizChunk[],
   topics: QuizTopic[],
@@ -85,42 +127,41 @@ export async function generateQuestions(
     [...topicCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
   const topicList = topics.map((topic) => `- ${topic.id}: ${topic.name}`).join('\n') || '(none)'
 
-  const basePrompt = [
-    `Generate exactly ${count} study questions from the context below.`,
-    `Difficulty: ${difficulty}.`,
-    'Mix multiple-choice (type "mcq") and short-answer (type "short") questions.',
-    'Rules:',
-    '- Every question must be answerable from the context only.',
-    '- MCQ questions need exactly 4 options and one correctIndex from 0 to 3.',
-    '- Short questions must include a concise referenceAnswer.',
-    '- Every question needs an explanation and the sourcePage where the answer appears.',
-    '- topicId must be one of the topic ids listed below, or null.',
-    'Return ONLY JSON in this shape:',
-    '{"questions":[{"question":"...","type":"mcq","options":["a","b","c","d"],"correctIndex":0,',
-    '"referenceAnswer":"...","explanation":"...","topicId":"<uuid or null>","sourcePage":3}]}',
-    '',
-    'TOPICS:',
-    topicList,
-    '',
-    'CONTEXT:',
-    context,
-  ].join('\n')
+  const batchSize = 3
+  const prompt = buildPrompt(batchSize, difficulty, topicList, context)
 
-  let data: z.infer<typeof quizSchema>
+  let allQuestions: z.infer<typeof quizSchema>['questions'] = []
   try {
-    data = await completeJson(
-      [
-        {
-          role: 'system',
-          content:
-            'You are an exam writer. You output strict JSON only, never prose or markdown fences.',
-        },
-        { role: 'user', content: basePrompt },
-      ],
-      quizSchema,
-      { temperature: 0.2, maxTokens: 2600 },
-    )
+    const [batch1, batch2] = await Promise.all([
+      generateBatch(prompt),
+      generateBatch(prompt),
+    ])
+    allQuestions = [...batch1, ...batch2]
   } catch {
+    // One batch failed; retry both with a stricter reminder
+    const strictPrompt = prompt + '\n\nIMPORTANT: Return ONLY valid JSON. No markdown fences, no prose, no extra text.'
+    const [batch1, batch2] = await Promise.all([
+      generateBatch(strictPrompt),
+      generateBatch(strictPrompt),
+    ])
+    allQuestions = [...batch1, ...batch2]
+  }
+
+  // De-duplicate by question text (case-insensitive, trimmed)
+  const seen = new Set<string>()
+  const uniqueQuestions = allQuestions.filter((q) => {
+    const key = q.question.trim().toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+
+  // Cap at requested count
+  const capped = uniqueQuestions.slice(0, count)
+
+  // Validate against quizSchema
+  const parsed = quizSchema.safeParse({ questions: capped })
+  if (!parsed.success) {
     throw new HttpError(
       502,
       'The model could not generate valid questions. Please try again.',
@@ -128,7 +169,7 @@ export async function generateQuestions(
   }
 
   const valid: GeneratedQuestion[] = []
-  for (const question of data.questions) {
+  for (const question of parsed.data.questions) {
     if (question.type === 'mcq') {
       if (!question.options || question.options.length !== 4) continue
       if (question.correctIndex == null) continue

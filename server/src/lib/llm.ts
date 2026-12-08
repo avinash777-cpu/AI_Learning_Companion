@@ -42,36 +42,54 @@ export const llm = new OpenAI({
 interface CompletionOptions {
   temperature?: number
   maxTokens?: number
+  responseFormat?: 'json_object'
+  timeoutMs?: number
 }
 
 export async function complete(
   messages: ChatMessage[],
   options: CompletionOptions = {},
 ): Promise<string> {
-  try {
-    const completion = await withTimeout(
-      llm.chat.completions.create({
+  let lastError: unknown = null
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const createBody: any = {
         model: env.LLM_MODEL,
         messages,
         temperature: options.temperature ?? 0.2,
         max_tokens: options.maxTokens ?? 1800,
-      }),
-      60_000,
-    )
-    const message = completion.choices[0]?.message as
-      | { content: string | null; reasoning_content?: string | null }
-      | undefined
-    const content = message?.content ?? message?.reasoning_content ?? ''
-    if (!content) {
-      throw new Error('The AI returned an empty response. Please try again.')
+      }
+      if (options.responseFormat === 'json_object') {
+        createBody.response_format = { type: 'json_object' }
+      }
+      const completion = await withTimeout(
+        llm.chat.completions.create(createBody),
+        options.timeoutMs ?? 60_000,
+      )
+      const message = completion.choices[0]?.message as
+        | { content: string | null; reasoning_content?: string | null }
+        | undefined
+      const content = message?.content ?? message?.reasoning_content ?? ''
+      if (!content) {
+        throw new Error('The AI returned an empty response. Please try again.')
+      }
+      return content
+    } catch (error) {
+      lastError = error
+      // If the endpoint rejected response_format, retry without it
+      if (options.responseFormat === 'json_object' && attempt === 0) {
+        const msg = (error as Error)?.message ?? ''
+        if (msg.includes('response_format') || msg.includes('400')) {
+          continue
+        }
+      }
+      if ((error as Error)?.message === 'The AI took too long') {
+        throw new HttpError(504, 'The AI took too long')
+      }
+      translateLlmError(error)
     }
-    return content
-  } catch (error) {
-    if ((error as Error)?.message === 'The AI took too long') {
-      throw new HttpError(504, 'The AI took too long')
-    }
-    translateLlmError(error)
   }
+  throw lastError
 }
 
 export async function streamCompletion(
@@ -196,7 +214,12 @@ export async function completeJson<T extends z.ZodTypeAny>(
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const content = await complete(messages, { temperature, maxTokens })
+      const content = await complete(messages, {
+        temperature,
+        maxTokens,
+        responseFormat: 'json_object',
+        timeoutMs: options.timeoutMs,
+      })
       const data = extractJson(content)
       const parsed = schema.safeParse(data)
       if (parsed.success) return parsed.data as z.infer<T>
