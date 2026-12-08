@@ -12,6 +12,7 @@ import { chatRouter } from './routes/chat'
 import { documentsRouter } from './routes/documents'
 import { quizzesRouter } from './routes/quizzes'
 import { roadmapRouter } from './routes/roadmap'
+import { topicsRouter } from './routes/topics'
 
 const app = express()
 
@@ -54,6 +55,7 @@ app.use('/api/documents', requireAuth, documentsRouter)
 app.use('/api/chat', requireAuth, chatRouter)
 app.use('/api/quizzes', requireAuth, quizzesRouter)
 app.use('/api/roadmap', requireAuth, roadmapRouter)
+app.use('/api/topics', requireAuth, topicsRouter)
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'Not found.' })

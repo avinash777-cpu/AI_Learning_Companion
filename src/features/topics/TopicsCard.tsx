@@ -1,12 +1,39 @@
+import { useEffect, useRef, useState } from 'react'
+import { Check, ChevronRight } from 'lucide-react'
 import { GlassPanel } from '../../components/GlassPanel'
 import { useApp } from '../../context/AppContext'
-import { chipClass, dotColor, strengthLabel, strengthOf } from '../../lib/utils'
+import { dotColor, strengthLabel, strengthOf } from '../../lib/utils'
 
 export function TopicsCard() {
-  const { topics, topicStats, activeDocument } = useApp()
+  const { topics, topicStats, activeDocument, noteReads, openPanel } = useApp()
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [overflowing, setOverflowing] = useState(false)
+
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+
+    const update = () => {
+      setOverflowing(element.scrollHeight > element.clientHeight + 1)
+    }
+
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    window.addEventListener('resize', update)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [topics.length])
 
   return (
-    <GlassPanel as="section" className="rail-card topics-card" aria-label="Topics" style={{ flex: '1 1 auto', minHeight: '140px' }}>
+    <GlassPanel
+      as="section"
+      className="rail-card topics-card"
+      aria-label="Topics"
+      style={{ flex: '0 1 auto', minHeight: 0 }}
+    >
       <div className="flex items-center justify-between">
         <h2 className="panel-title">Topics</h2>
         <span className="tiny muted">{topics.length}</span>
@@ -21,25 +48,51 @@ export function TopicsCard() {
             : 'Upload a document to see topics.'}
         </p>
       ) : (
-        <div className="topics-scroll">
-          <div className="mt-3 flex flex-wrap gap-1.5">
+        <div
+          ref={scrollRef}
+          className={`topics-scroll${overflowing ? ' is-overflow' : ''}`}
+        >
+          <ul className="topics-list">
             {topics.map((topic) => {
               const stat = topicStats.find((item) => item.topic_id === topic.id)
               const strength = strengthOf(stat)
+              const read = Boolean(noteReads[topic.id])
               return (
-                <span
-                  key={topic.id}
-                  className={chipClass(strength)}
-                  title={`${topic.name} — ${strengthLabel(strength)}${
-                    topic.summary ? `\n${topic.summary}` : ''
-                  }`}
-                >
-                  <span className="chip-dot" style={{ background: dotColor(strength) }} />
-                  <span className="truncate">{topic.name}</span>
-                </span>
+                <li key={topic.id}>
+                  <button
+                    type="button"
+                    className="topic-row"
+                    onClick={() => openPanel('learn', { topicId: topic.id })}
+                    title={`${topic.name} — ${strengthLabel(strength)}${read ? ' · Read' : ''}`}
+                    aria-label={`Open study notes for ${topic.name} (${strengthLabel(strength)}${
+                      read ? ', read' : ''
+                    })`}
+                  >
+                    <span
+                      className="topic-dot"
+                      style={{ background: dotColor(strength) }}
+                      aria-hidden="true"
+                    />
+                    <span className="topic-name">{topic.name}</span>
+                    {read && (
+                      <Check
+                        size={13}
+                        strokeWidth={2}
+                        className="topic-read"
+                        aria-label="Read"
+                      />
+                    )}
+                    <ChevronRight
+                      size={14}
+                      strokeWidth={1.5}
+                      className="topic-chev"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </li>
               )
             })}
-          </div>
+          </ul>
         </div>
       )}
 

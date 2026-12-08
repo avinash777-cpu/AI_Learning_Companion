@@ -1,0 +1,195 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { HttpError, asyncHandler, requireUserId } from '../lib/http'
+import { generateNotes, sourcePagesOf } from '../lib/notes-gen'
+import type { NotesChunk, NotesContent } from '../lib/notes-gen'
+import { supabaseAdmin } from '../lib/supabase'
+
+export const topicsRouter = Router()
+
+interface TopicRow {
+  id: string
+  name: string
+  document_id: string
+}
+
+interface DocumentRow {
+  id: string
+  name: string
+  status: string
+}
+
+interface NoteRow {
+  id: string
+  topic_id: string
+  document_id: string
+  content: NotesContent
+  source_pages: number[] | null
+  read_at: string | null
+  created_at: string
+}
+
+interface ChunkRow {
+  content: string
+  page_start: number | null
+  page_end: number | null
+}
+
+function serializeNote(row: NoteRow) {
+  return {
+    id: row.id,
+    topic_id: row.topic_id,
+    document_id: row.document_id,
+    content: row.content,
+    source_pages: row.source_pages ?? [],
+    read_at: row.read_at,
+    created_at: row.created_at,
+  }
+}
+
+async function loadTopic(userId: string, topicId: string): Promise<TopicRow> {
+  const { data: topic, error } = await supabaseAdmin
+    .from('topics')
+    .select('id, name, document_id')
+    .eq('id', topicId)
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (error) throw new HttpError(500, error.message)
+  if (!topic) throw new HttpError(404, 'Topic not found.')
+  return topic as TopicRow
+}
+
+async function loadDocument(userId: string, documentId: string): Promise<DocumentRow> {
+  const { data: document, error } = await supabaseAdmin
+    .from('documents')
+    .select('id, name, status')
+    .eq('id', documentId)
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (error) throw new HttpError(500, error.message)
+  if (!document) throw new HttpError(404, 'Document not found.')
+  return document as DocumentRow
+}
+
+async function loadChunks(userId: string, topic: TopicRow): Promise<NotesChunk[]> {
+  const base = () =>
+    supabaseAdmin
+      .from('chunks')
+      .select('content, page_start, page_end')
+      .eq('document_id', topic.document_id)
+      .eq('user_id', userId)
+      .order('chunk_index', { ascending: true })
+      .limit(80)
+
+  const { data: linked, error } = await base().eq('topic_id', topic.id)
+  if (error) throw new HttpError(500, error.message)
+
+  if (linked && linked.length > 0) return linked as ChunkRow[]
+
+  const { data: fallback, error: fallbackError } = await base()
+  if (fallbackError) throw new HttpError(500, fallbackError.message)
+  return (fallback ?? []) as ChunkRow[]
+}
+
+async function findNote(userId: string, topicId: string): Promise<NoteRow | null> {
+  const { data, error } = await supabaseAdmin
+    .from('topic_notes')
+    .select('*')
+    .eq('user_id', userId)
+    .eq('topic_id', topicId)
+    .maybeSingle()
+  if (error) throw new HttpError(500, error.message)
+  return (data as NoteRow | null) ?? null
+}
+
+topicsRouter.get(
+  '/:topicId/notes',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const topicId = z.string().uuid().parse(req.params.topicId)
+    await loadTopic(userId, topicId)
+
+    const note = await findNote(userId, topicId)
+    if (!note) throw new HttpError(404, 'No notes for this topic yet.')
+
+    res.json({ notes: serializeNote(note) })
+  }),
+)
+
+topicsRouter.post(
+  '/:topicId/notes',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const topicId = z.string().uuid().parse(req.params.topicId)
+    const refresh = req.query.refresh === '1'
+
+    const topic = await loadTopic(userId, topicId)
+
+    if (!refresh) {
+      const cached = await findNote(userId, topicId)
+      if (cached) {
+        res.json({ notes: serializeNote(cached), cached: true })
+        return
+      }
+    }
+
+    const document = await loadDocument(userId, topic.document_id)
+    if (document.status !== 'ready') {
+      throw new HttpError(409, 'This document is still processing.')
+    }
+
+    const chunks = await loadChunks(userId, topic)
+    if (chunks.length === 0) {
+      throw new HttpError(422, 'No content is available for this topic yet.')
+    }
+
+    const content = await generateNotes({
+      topicName: topic.name,
+      documentName: document.name,
+      chunks,
+    })
+
+    const sourcePages = sourcePagesOf(content, chunks)
+
+    const { data: saved, error: saveError } = await supabaseAdmin
+      .from('topic_notes')
+      .upsert(
+        {
+          user_id: userId,
+          topic_id: topic.id,
+          document_id: topic.document_id,
+          content,
+          source_pages: sourcePages,
+        },
+        { onConflict: 'user_id,topic_id' },
+      )
+      .select('*')
+      .single()
+    if (saveError || !saved) {
+      throw new HttpError(500, saveError?.message ?? 'Could not save notes.')
+    }
+
+    res.json({ notes: serializeNote(saved as NoteRow), cached: false })
+  }),
+)
+
+topicsRouter.post(
+  '/:topicId/notes/read',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const topicId = z.string().uuid().parse(req.params.topicId)
+    await loadTopic(userId, topicId)
+
+    const { data: updated, error } = await supabaseAdmin
+      .from('topic_notes')
+      .update({ read_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .eq('topic_id', topicId)
+      .select('read_at')
+      .maybeSingle()
+    if (error) throw new HttpError(500, error.message)
+    if (!updated) throw new HttpError(404, 'Generate notes for this topic first.')
+
+    res.json({ read_at: updated.read_at as string })
+  }),
+)

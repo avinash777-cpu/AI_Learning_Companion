@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import type { Quiz, Source, SubmitResult } from './types'
+import type { Quiz, Source, SubmitResult, TopicNote } from './types'
 
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 
@@ -63,6 +63,23 @@ export const api = {
     return request<{ id: string }>('/api/roadmap/generate', {
       method: 'POST',
       body: JSON.stringify({ documentId }),
+    })
+  },
+
+  getTopicNotes(topicId: string) {
+    return request<{ notes: TopicNote }>(`/api/topics/${topicId}/notes`)
+  },
+
+  generateTopicNotes(topicId: string, refresh = false) {
+    return request<{ notes: TopicNote; cached: boolean }>(
+      `/api/topics/${topicId}/notes${refresh ? '?refresh=1' : ''}`,
+      { method: 'POST' },
+    )
+  },
+
+  markTopicNotesRead(topicId: string) {
+    return request<{ read_at: string }>(`/api/topics/${topicId}/notes/read`, {
+      method: 'POST',
     })
   },
 

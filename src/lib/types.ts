@@ -70,6 +70,32 @@ export interface Source {
   snippet: string
 }
 
+export interface TopicNoteSection {
+  heading: string
+  body: string
+  source_page: number
+}
+
+export interface TopicNotesContent {
+  overview: string
+  key_points: string[]
+  sections: TopicNoteSection[]
+  definitions: { term: string; meaning: string }[]
+  examples: string[]
+  common_mistakes: string[]
+  quick_recap: string[]
+}
+
+export interface TopicNote {
+  id: string
+  topic_id: string
+  document_id: string
+  content: TopicNotesContent
+  source_pages: number[]
+  read_at: string | null
+  created_at: string
+}
+
 export interface ChatMessage {
   id: string
   user_id: string

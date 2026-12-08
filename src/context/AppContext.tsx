@@ -20,7 +20,7 @@ import type {
   TopicStat,
 } from '../lib/types'
 
-export type PanelKey = 'ask' | 'quiz' | 'gaps' | 'roadmap' | 'dashboard' | null
+export type PanelKey = 'ask' | 'quiz' | 'gaps' | 'roadmap' | 'dashboard' | 'learn' | null
 
 export interface ToastItem {
   id: string
@@ -43,6 +43,8 @@ interface AppContextValue {
   dashboardLoading: boolean
   panel: PanelKey
   quizTopicId: string | null
+  learnTopicId: string | null
+  noteReads: Record<string, string | null>
   openPanel: (panel: Exclude<PanelKey, null>, options?: { topicId?: string }) => void
   closePanel: () => void
   setActiveDoc: (id: string) => void
@@ -51,6 +53,7 @@ interface AppContextValue {
   dismissToast: (id: string) => void
   refreshDocuments: () => Promise<DocumentRow[]>
   refreshTopics: (docId?: string | null) => Promise<void>
+  refreshNotesMeta: (docId?: string | null) => Promise<void>
   refreshStats: () => Promise<void>
   refreshRoadmap: () => Promise<void>
   refreshDashboard: () => Promise<void>
@@ -99,6 +102,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [dashboardLoading, setDashboardLoading] = useState(false)
   const [panel, setPanel] = useState<PanelKey>(null)
   const [quizTopicId, setQuizTopicId] = useState<string | null>(null)
+  const [learnTopicId, setLearnTopicId] = useState<string | null>(null)
+  const [noteReads, setNoteReads] = useState<Record<string, string | null>>({})
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const toastTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
@@ -197,6 +202,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return
       }
       setTopics((data ?? []) as Topic[])
+    },
+    [userId, activeDocId, addToast],
+  )
+
+  const refreshNotesMeta = useCallback(
+    async (docId?: string | null) => {
+      if (!userId) {
+        setNoteReads({})
+        return
+      }
+      const target = docId === undefined ? activeDocId : docId
+      let query = supabase
+        .from('topic_notes')
+        .select('topic_id, read_at')
+        .eq('user_id', userId)
+      if (target) query = query.eq('document_id', target)
+      const { data, error } = await query
+      if (error) {
+        addToast('error', error.message)
+        return
+      }
+      const next: Record<string, string | null> = {}
+      for (const row of (data ?? []) as { topic_id: string; read_at: string | null }[]) {
+        next[row.topic_id] = row.read_at
+      }
+      setNoteReads(next)
     },
     [userId, activeDocId, addToast],
   )
@@ -300,8 +331,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const statsPromise = refreshStats()
     const rows = await refreshDocuments()
     const target = activeDocId ?? rows.find((row) => row.status === 'ready')?.id ?? rows[0]?.id ?? null
-    await Promise.all([refreshTopics(target), refreshRoadmap(), statsPromise])
-  }, [refreshDocuments, refreshTopics, refreshStats, refreshRoadmap, activeDocId])
+    await Promise.all([refreshTopics(target), refreshRoadmap(), statsPromise, refreshNotesMeta(target)])
+  }, [refreshDocuments, refreshTopics, refreshStats, refreshRoadmap, refreshNotesMeta, activeDocId])
 
   useEffect(() => {
     if (!userId) {
@@ -312,6 +343,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setDashboard(null)
       setActiveDocId(null)
       setPanel(null)
+      setQuizTopicId(null)
+      setLearnTopicId(null)
+      setNoteReads({})
       return
     }
     void refreshAll()
@@ -322,6 +356,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!userId) return
     void refreshTopics(activeDocId)
     void refreshRoadmap()
+    void refreshNotesMeta(activeDocId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDocId, userId])
 
@@ -342,7 +377,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const openPanel = useCallback(
     (nextPanel: Exclude<PanelKey, null>, options?: { topicId?: string }) => {
-      setQuizTopicId(options?.topicId ?? null)
+      if (nextPanel === 'quiz') {
+        setQuizTopicId(options?.topicId ?? null)
+        setLearnTopicId(null)
+      } else if (nextPanel === 'learn') {
+        setLearnTopicId(options?.topicId ?? null)
+        setQuizTopicId(null)
+      } else {
+        setQuizTopicId(null)
+        setLearnTopicId(null)
+      }
       setPanel(nextPanel)
       if (nextPanel === 'dashboard') void refreshDashboard()
     },
@@ -378,6 +422,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dashboardLoading,
       panel,
       quizTopicId,
+      learnTopicId,
+      noteReads,
       openPanel,
       closePanel,
       setActiveDoc,
@@ -386,6 +432,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dismissToast,
       refreshDocuments,
       refreshTopics,
+      refreshNotesMeta,
       refreshStats,
       refreshRoadmap,
       refreshDashboard,
@@ -405,6 +452,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dashboardLoading,
       panel,
       quizTopicId,
+      learnTopicId,
+      noteReads,
       openPanel,
       closePanel,
       setActiveDoc,
@@ -413,6 +462,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       dismissToast,
       refreshDocuments,
       refreshTopics,
+      refreshNotesMeta,
       refreshStats,
       refreshRoadmap,
       refreshDashboard,
