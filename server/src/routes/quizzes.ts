@@ -159,6 +159,31 @@ const submitSchema = z.object({
     .max(30),
 })
 
+function normalizeText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+/**
+ * Resolves a multiple-choice answer to an option index. Accepts the
+ * 0-based index the client sends, a letter (A-D), or the exact option
+ * text, so a correct answer is never marked wrong because of format.
+ */
+function resolveMcqSelection(answer: string, options: string[] | null): number | null {
+  const trimmed = answer.trim()
+  if (trimmed === '') return null
+
+  if (/^[0-3]$/.test(trimmed)) return Number(trimmed)
+  if (/^[a-dA-D]$/.test(trimmed)) return trimmed.toUpperCase().charCodeAt(0) - 65
+
+  if (options) {
+    const target = normalizeText(trimmed)
+    const found = options.findIndex((option) => normalizeText(option) === target)
+    if (found >= 0) return found
+  }
+
+  return null
+}
+
 quizzesRouter.post(
   '/:id/submit',
   asyncHandler(async (req, res) => {
@@ -199,9 +224,9 @@ quizzesRouter.post(
       const answer = (answerMap.get(question.id) ?? '').trim()
 
       if (question.type === 'mcq') {
-        const selected = answer === '' ? Number.NaN : Number(answer)
+        const selected = resolveMcqSelection(answer, question.options)
         const correct =
-          Number.isInteger(selected) &&
+          selected != null &&
           question.correct_index != null &&
           selected === question.correct_index
         const feedback = correct

@@ -12,7 +12,9 @@ export function CenterCaption() {
     if (documents.length === 0) return 'Upload a PDF or PowerPoint (.pptx) to begin'
     if (documents.some((doc) => doc.status === 'processing')) return 'Reading your notes…'
     if (!activeDocument) return 'Select a document to continue.'
-    if (activeDocument.status === 'failed') return 'That file could not be read. Try another.'
+    if (activeDocument.status === 'failed') {
+      return activeDocument.error?.trim() || 'That file could not be read. Try another.'
+    }
     if (activeDocument.status === 'uploading') return 'Uploading your document…'
 
     const assessed: { stat: (typeof topicStats)[number]; topic: (typeof topics)[number] }[] = []

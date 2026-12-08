@@ -131,6 +131,20 @@ export function chunkArray<T>(items: T[], size: number): T[][] {
 }
 
 /**
+ * Normalizes text before embedding. Some providers run content-safety
+ * screening that rejects innocuous markup (e.g. the literal "<html>"
+ * tags in a web-design course), so angle brackets and control
+ * characters are neutralised. The stored chunk text is left untouched.
+ */
+function sanitizeForEmbedding(text: string): string {
+  return text
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
+    .replace(/[<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
  * Batched embeddings against an OpenAI-compatible provider.
  * NVIDIA NIM requires input_type "passage" for stored chunks and
  * "query" for search queries.
@@ -141,6 +155,7 @@ export async function embed(
 ): Promise<number[][]> {
   const results: number[][] = []
   for (const batch of chunkArray(texts, 16)) {
+    const safeBatch = batch.map((text) => sanitizeForEmbedding(text) || ' ')
     let response: EmbeddingResponse
     try {
       response = await (llm.embeddings.create as unknown as (body: {
@@ -152,7 +167,7 @@ export async function embed(
         encoding_format: 'float'
       }) => Promise<EmbeddingResponse>)({
         model: env.EMBED_MODEL,
-        input: batch,
+        input: safeBatch,
         input_type: inputType,
         truncate: 'END',
         dimensions: env.EMBED_DIMENSIONS,

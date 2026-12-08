@@ -28,17 +28,15 @@ export interface GeneratedQuestion {
 const rawQuestionSchema = z.object({
   question: z.string().min(5),
   type: z.enum(['mcq', 'short']),
-  options: z.array(z.string().min(1)).optional().nullable(),
-  correctIndex: z.number().int().min(0).max(3).optional().nullable(),
+  options: z.array(z.string()).optional().nullable(),
+  correctIndex: z.number().int().min(0).optional().nullable(),
   referenceAnswer: z.string().min(1),
   explanation: z.string().min(1),
   topicId: z.string().optional().nullable(),
   sourcePage: z.number().int().min(1).optional().nullable(),
 })
 
-const quizSchema = z.object({
-  questions: z.array(rawQuestionSchema).min(1),
-})
+type RawQuestion = z.infer<typeof rawQuestionSchema>
 
 function buildContext(chunks: QuizChunk[]): string {
   const lines: string[] = []
@@ -86,7 +84,7 @@ function buildPrompt(batchSize: number, difficulty: string, topicList: string, c
   ].join('\n')
 }
 
-async function generateBatch(prompt: string): Promise<z.infer<typeof quizSchema>['questions']> {
+async function generateBatch(prompt: string): Promise<RawQuestion[]> {
   const data = await completeJson(
     [
       {
@@ -99,6 +97,59 @@ async function generateBatch(prompt: string): Promise<z.infer<typeof quizSchema>
     { temperature: 0.2, maxTokens: 1400, timeoutMs: 90000 },
   )
   return data.questions
+}
+
+function normalizeOptions(options: string[] | null | undefined): string[] | null {
+  if (!Array.isArray(options) || options.length !== 4) return null
+  const trimmed = options.map((option) => option.trim())
+  if (trimmed.some((option) => option.length === 0)) return null
+  const distinct = new Set(trimmed.map((option) => option.toLowerCase()))
+  if (distinct.size !== 4) return null
+  return trimmed
+}
+
+function toGeneratedQuestion(
+  raw: RawQuestion,
+  resolveTopicId: (question: RawQuestion) => string | null,
+): GeneratedQuestion | null {
+  const referenceAnswer = raw.referenceAnswer.trim()
+  if (!referenceAnswer) return null
+
+  if (raw.type === 'mcq') {
+    const options = normalizeOptions(raw.options)
+    if (!options) return null
+    const correctIndex = raw.correctIndex
+    if (
+      correctIndex == null ||
+      !Number.isInteger(correctIndex) ||
+      correctIndex < 0 ||
+      correctIndex >= options.length ||
+      !options[correctIndex]
+    ) {
+      return null
+    }
+    return {
+      question: raw.question.trim(),
+      type: 'mcq',
+      options,
+      correctIndex,
+      referenceAnswer,
+      explanation: raw.explanation.trim(),
+      topicId: resolveTopicId(raw),
+      sourcePage: raw.sourcePage ?? null,
+    }
+  }
+
+  return {
+    question: raw.question.trim(),
+    type: 'short',
+    options: null,
+    correctIndex: null,
+    referenceAnswer,
+    explanation: raw.explanation.trim(),
+    topicId: resolveTopicId(raw),
+    sourcePage: raw.sourcePage ?? null,
+  }
 }
 
 export async function generateQuestions(
@@ -127,54 +178,7 @@ export async function generateQuestions(
     [...topicCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
   const topicList = topics.map((topic) => `- ${topic.id}: ${topic.name}`).join('\n') || '(none)'
 
-  const batchSize = 3
-  const prompt = buildPrompt(batchSize, difficulty, topicList, context)
-
-  let allQuestions: z.infer<typeof quizSchema>['questions'] = []
-  try {
-    const [batch1, batch2] = await Promise.all([
-      generateBatch(prompt),
-      generateBatch(prompt),
-    ])
-    allQuestions = [...batch1, ...batch2]
-  } catch {
-    // One batch failed; retry both with a stricter reminder
-    const strictPrompt = prompt + '\n\nIMPORTANT: Return ONLY valid JSON. No markdown fences, no prose, no extra text.'
-    const [batch1, batch2] = await Promise.all([
-      generateBatch(strictPrompt),
-      generateBatch(strictPrompt),
-    ])
-    allQuestions = [...batch1, ...batch2]
-  }
-
-  // De-duplicate by question text (case-insensitive, trimmed)
-  const seen = new Set<string>()
-  const uniqueQuestions = allQuestions.filter((q) => {
-    const key = q.question.trim().toLowerCase()
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-
-  // Cap at requested count
-  const capped = uniqueQuestions.slice(0, count)
-
-  // Validate against quizSchema
-  const parsed = quizSchema.safeParse({ questions: capped })
-  if (!parsed.success) {
-    throw new HttpError(
-      502,
-      'The model could not generate valid questions. Please try again.',
-    )
-  }
-
-  const valid: GeneratedQuestion[] = []
-  for (const question of parsed.data.questions) {
-    if (question.type === 'mcq') {
-      if (!question.options || question.options.length !== 4) continue
-      if (question.correctIndex == null) continue
-    }
-
+  const resolveTopicId = (question: RawQuestion): string | null => {
     let topicId =
       question.topicId && validTopicIds.has(question.topicId) ? question.topicId : null
     if (!topicId && question.sourcePage != null) {
@@ -187,22 +191,54 @@ export async function generateQuestions(
     if (!topicId && dominantTopic && validTopicIds.has(dominantTopic)) {
       topicId = dominantTopic
     }
-
-    valid.push({
-      question: question.question.trim(),
-      type: question.type,
-      options: question.type === 'mcq' ? (question.options ?? null) : null,
-      correctIndex: question.type === 'mcq' ? (question.correctIndex ?? null) : null,
-      referenceAnswer: question.referenceAnswer.trim(),
-      explanation: question.explanation.trim(),
-      topicId,
-      sourcePage: question.sourcePage ?? null,
-    })
-
-    if (valid.length >= count) break
+    return topicId
   }
 
-  if (valid.length > 0) return valid
+  const seen = new Set<string>()
+  const collected: GeneratedQuestion[] = []
+
+  const gather = (rawQuestions: RawQuestion[]) => {
+    for (const raw of rawQuestions) {
+      if (collected.length >= count) break
+      const key = raw.question.trim().toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      const generated = toGeneratedQuestion(raw, resolveTopicId)
+      if (generated) collected.push(generated)
+    }
+  }
+
+  const strictSuffix =
+    '\n\nIMPORTANT: Return ONLY valid JSON. No markdown fences, no prose, no extra text.'
+
+  // Generate, validate and top up until the requested number of valid
+  // questions is reached. Invalid MCQs (wrong option count, duplicate
+  // options, or an out-of-range correct index) are dropped and retried.
+  let attempts = 0
+  while (collected.length < count && attempts < 3) {
+    attempts += 1
+    const batchSize = Math.max(1, Math.min(3, count - collected.length))
+    const prompt = buildPrompt(batchSize, difficulty, topicList, context)
+    try {
+      const [batch1, batch2] = await Promise.all([
+        generateBatch(prompt),
+        generateBatch(prompt),
+      ])
+      gather([...batch1, ...batch2])
+    } catch {
+      try {
+        const [batch1, batch2] = await Promise.all([
+          generateBatch(prompt + strictSuffix),
+          generateBatch(prompt + strictSuffix),
+        ])
+        gather([...batch1, ...batch2])
+      } catch {
+        // Try another round until the attempt budget is exhausted.
+      }
+    }
+  }
+
+  if (collected.length > 0) return collected.slice(0, count)
   throw new HttpError(
     502,
     'The model could not generate valid questions. Please try again.',

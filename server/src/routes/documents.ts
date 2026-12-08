@@ -15,6 +15,14 @@ const processSchema = z.object({
   documentId: z.string().uuid(),
 })
 
+const STAGE_MESSAGES: Record<string, string> = {
+  pdf_parse: 'We could not read the text in this PDF. Try a different file.',
+  pptx_parse: 'We could not read the slides in this presentation. Try re-saving it as .pptx.',
+  topics: 'We could not analyse this document to find its topics. Please try again.',
+  assign_chunks: 'We could not organise this document into topics. Please try again.',
+  embedding: 'We could not index this document for search. Please try again.',
+}
+
 function stageError(stage: string, error: unknown): never {
   const err = error as Error | undefined
   const msg = err?.message ?? String(error ?? 'unknown error')
@@ -23,7 +31,7 @@ function stageError(stage: string, error: unknown): never {
     `[documents] failed at stage="${stage}": ${msg}` +
       (stackLines ? ` | stack: ${stackLines}` : ''),
   )
-  throw new HttpError(500, `failed at: ${stage}`)
+  throw new HttpError(500, STAGE_MESSAGES[stage] ?? 'We could not process this file.')
 }
 
 documentsRouter.post(
@@ -107,9 +115,12 @@ documentsRouter.post(
 
       const fullText = pages.map((page) => page.text).join('\n')
       if (fullText.replace(/\s/g, '').length < 40) {
+        const isPresentation = detectedType === 'pptx' || docTypeFromName === 'pptx'
         throw new HttpError(
           422,
-          'This PDF has no selectable text (it looks scanned).',
+          isPresentation
+            ? 'This presentation has no selectable text (images only).'
+            : 'This PDF has no selectable text (it looks scanned).',
         )
       }
 
