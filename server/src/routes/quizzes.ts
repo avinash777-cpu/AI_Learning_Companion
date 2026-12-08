@@ -25,6 +25,7 @@ interface DbQuestion {
 const generateSchema = z.object({
   documentId: z.string().uuid(),
   topicId: z.string().uuid().nullable().optional(),
+  retryQuestionIds: z.array(z.string().uuid()).min(1).max(15).optional(),
   count: z.number().int().min(1).max(15).default(5),
   difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
 })
@@ -33,7 +34,7 @@ quizzesRouter.post(
   '/generate',
   asyncHandler(async (req, res) => {
     const userId = requireUserId(req)
-    const { documentId, topicId, count, difficulty } = generateSchema.parse(req.body)
+    const { documentId, topicId, retryQuestionIds, count, difficulty } = generateSchema.parse(req.body)
 
     const { data: document, error: documentError } = await supabaseAdmin
       .from('documents')
@@ -58,13 +59,57 @@ quizzesRouter.post(
       if (!topicCheck) throw new HttpError(404, 'Topic not found for this document.')
     }
 
+    let retryQuestions: {
+      id: string
+      question: string
+      topic_id: string | null
+      quiz_id: string
+    }[] = []
+    if (retryQuestionIds && retryQuestionIds.length > 0) {
+      const uniqueIds = Array.from(new Set(retryQuestionIds))
+      const { data: retryRows, error: retryError } = await supabaseAdmin
+        .from('questions')
+        .select('id, question, topic_id, quiz_id')
+        .eq('user_id', userId)
+        .in('id', uniqueIds)
+      if (retryError) throw new HttpError(500, retryError.message)
+      retryQuestions = (retryRows ?? []) as typeof retryQuestions
+      if (retryQuestions.length !== uniqueIds.length) {
+        throw new HttpError(404, 'Some of those questions could not be found.')
+      }
+
+      const quizIds = Array.from(new Set(retryQuestions.map((question) => question.quiz_id)))
+      const { data: retryQuizzes, error: retryQuizError } = await supabaseAdmin
+        .from('quizzes')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('document_id', documentId)
+        .in('id', quizIds)
+      if (retryQuizError) throw new HttpError(500, retryQuizError.message)
+      if ((retryQuizzes ?? []).length !== quizIds.length) {
+        throw new HttpError(404, 'Those questions do not belong to this document.')
+      }
+    }
+
+    const retryTopicIds = Array.from(
+      new Set(
+        retryQuestions
+          .map((question) => question.topic_id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    )
+
     const { data: topicRows } = await supabaseAdmin
       .from('topics')
       .select('id, name')
       .eq('document_id', documentId)
       .eq('user_id', userId)
-    const topics = (topicRows ?? []) as QuizTopic[]
+    const filteredTopicRows = retryTopicIds.length
+      ? (topicRows ?? []).filter((topic) => retryTopicIds.includes(topic.id as string))
+      : topicRows
+    const topics = (filteredTopicRows ?? []) as QuizTopic[]
 
+    const chunkTopicIds = topicId ? [topicId] : retryTopicIds
     const buildChunkQuery = () => {
       let query = supabaseAdmin
         .from('chunks')
@@ -73,14 +118,14 @@ quizzesRouter.post(
         .eq('user_id', userId)
         .order('chunk_index', { ascending: true })
         .limit(60)
-      if (topicId) query = query.eq('topic_id', topicId)
+      if (chunkTopicIds.length > 0) query = query.in('topic_id', chunkTopicIds)
       return query
     }
 
     let { data: chunkRows, error: chunkError } = await buildChunkQuery()
     if (chunkError) throw new HttpError(500, chunkError.message)
 
-    if ((!chunkRows || chunkRows.length === 0) && topicId) {
+    if ((!chunkRows || chunkRows.length === 0) && chunkTopicIds.length > 0) {
       const fallback = await supabaseAdmin
         .from('chunks')
         .select('content, page_start, page_end, topic_id')
@@ -98,14 +143,23 @@ quizzesRouter.post(
       throw new HttpError(422, 'No content is available for this quiz yet.')
     }
 
-    const generated = await generateQuestions(chunks, topics, count, difficulty, topicId ?? null)
+    const generated = await generateQuestions(
+      chunks,
+      topics,
+      count,
+      difficulty,
+      topicId ?? retryTopicIds[0] ?? null,
+      retryQuestions.map((question) => question.question),
+    )
 
+    const quizTopicId =
+      topicId ?? (retryTopicIds.length === 1 ? retryTopicIds[0] : null)
     const { data: quiz, error: quizError } = await supabaseAdmin
       .from('quizzes')
       .insert({
         user_id: userId,
         document_id: documentId,
-        topic_id: topicId ?? null,
+        topic_id: quizTopicId,
         difficulty,
       })
       .select('*')
@@ -229,9 +283,7 @@ quizzesRouter.post(
           selected != null &&
           question.correct_index != null &&
           selected === question.correct_index
-        const feedback = correct
-          ? 'Correct.'
-          : question.explanation ?? 'That option is not the best answer.'
+        const feedback = correct ? 'Correct.' : 'That option is not the best answer.'
         results.push({ question, answer, correct, score: correct ? 1 : 0, feedback })
       } else {
         const grade = await gradeShortAnswer(
@@ -306,6 +358,7 @@ quizzesRouter.post(
       score: totalScore,
       results: results.map((result) => ({
         questionId: result.question.id,
+        topicId: result.question.topic_id,
         question: result.question.question,
         type: result.question.type,
         answer: result.answer,

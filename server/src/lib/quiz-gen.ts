@@ -61,7 +61,22 @@ const batchSchema = z.object({
   questions: z.array(rawQuestionSchema).min(1).max(6),
 })
 
-function buildPrompt(batchSize: number, difficulty: string, topicList: string, context: string): string {
+function buildPrompt(
+  batchSize: number,
+  difficulty: string,
+  topicList: string,
+  context: string,
+  focusQuestions: string[],
+): string {
+  const focus =
+    focusQuestions.length > 0
+      ? [
+          '',
+          'The learner answered these questions incorrectly. Write new questions that test the same underlying ideas:',
+          ...focusQuestions.map((question) => `- ${question}`),
+        ]
+      : []
+
   return [
     `Generate exactly ${batchSize} study questions from the context below.`,
     `Difficulty: ${difficulty}.`,
@@ -72,6 +87,7 @@ function buildPrompt(batchSize: number, difficulty: string, topicList: string, c
     '- Short questions must include a concise referenceAnswer.',
     '- Every question needs an explanation and the sourcePage where the answer appears.',
     '- topicId must be one of the topic ids listed below, or null.',
+    ...focus,
     'Return ONLY JSON in this shape:',
     '{"questions":[{"question":"...","type":"mcq","options":["a","b","c","d"],"correctIndex":0,',
     '"referenceAnswer":"...","explanation":"...","topicId":"<uuid or null>","sourcePage":3}]}',
@@ -158,6 +174,7 @@ export async function generateQuestions(
   count: number,
   difficulty: 'easy' | 'medium' | 'hard',
   preferredTopicId: string | null = null,
+  focusQuestions: string[] = [],
 ): Promise<GeneratedQuestion[]> {
   const context = buildContext(chunks)
   if (!context.trim()) {
@@ -218,7 +235,7 @@ export async function generateQuestions(
   while (collected.length < count && attempts < 3) {
     attempts += 1
     const batchSize = Math.max(1, Math.min(3, count - collected.length))
-    const prompt = buildPrompt(batchSize, difficulty, topicList, context)
+    const prompt = buildPrompt(batchSize, difficulty, topicList, context, focusQuestions)
     try {
       const [batch1, batch2] = await Promise.all([
         generateBatch(prompt),

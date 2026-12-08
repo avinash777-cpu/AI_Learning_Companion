@@ -32,7 +32,6 @@ export function TopicsCard() {
       as="section"
       className="rail-card topics-card"
       aria-label="Topics"
-      style={{ flex: '0 1 auto', minHeight: 0 }}
     >
       <div className="flex items-center justify-between">
         <h2 className="panel-title">Topics</h2>

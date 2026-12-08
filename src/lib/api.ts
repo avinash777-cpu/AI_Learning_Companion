@@ -43,6 +43,7 @@ export const api = {
   generateQuiz(input: {
     documentId: string
     topicId?: string | null
+    retryQuestionIds?: string[]
     count: number
     difficulty: 'easy' | 'medium' | 'hard'
   }) {

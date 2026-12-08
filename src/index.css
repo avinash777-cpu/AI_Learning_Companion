@@ -436,12 +436,17 @@ html[data-perf='lite'] .top-bar-menu {
 .rail-left {
   left: calc(clamp(14px, 2.2vw, 34px) - 56px);
   bottom: 230px;
+  padding-bottom: 0;
 }
 
 /* Documents card keeps its header and drop zone; topics take the remaining space. */
 .rail-left .rail-card:first-child {
-  flex: 0 1 auto;
-  min-height: 190px;
+  flex: 0 0 auto;
+}
+
+.rail-left .topics-card {
+  flex: 1 1 auto;
+  min-height: 140px;
 }
 
 .rail-right {
@@ -456,9 +461,12 @@ html[data-perf='lite'] .top-bar-menu {
   min-height: 0;
 }
 
-/* Documents card: document list scrolls internally, capped at ~2 visible rows */
+/* Documents card: list is capped at two full rows and only scrolls beyond that */
 .documents-scroll {
-  max-height: 96px;
+  flex: 0 0 auto;
+  min-height: 60px;
+  max-height: 120px;
+  margin-top: 12px;
   overflow-y: auto;
   scrollbar-width: none;
   padding-right: 4px;
@@ -466,6 +474,37 @@ html[data-perf='lite'] .top-bar-menu {
 }
 .documents-scroll::-webkit-scrollbar {
   display: none;
+}
+.documents-scroll li,
+.documents-scroll li > button {
+  flex-shrink: 0;
+}
+.documents-scroll li {
+  height: 60px;
+}
+.documents-scroll li > button {
+  height: 100%;
+  min-height: 48px;
+}
+
+@media (max-height: 800px) {
+  .rail-left {
+    gap: 10px;
+  }
+  .rail-left .rail-card {
+    padding-top: 16px;
+    padding-bottom: 16px;
+  }
+  .rail-left .upload-dropzone {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .rail-left .upload-dropzone-subtitle {
+    display: none;
+  }
+  .documents-scroll {
+    margin-top: 8px;
+  }
 }
 
 /* Topics card: rows grow with the list, scroll inside only when taller */

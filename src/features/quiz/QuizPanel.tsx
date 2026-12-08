@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   Check,
   ChevronRight,
   ListChecks,
   Loader2,
+  RotateCcw,
   Sparkles,
   X,
 } from 'lucide-react'
@@ -23,6 +25,24 @@ type Difficulty = 'easy' | 'medium' | 'hard'
 const COUNTS = [3, 5, 8, 10]
 const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard']
 
+function verdictFor(score: number): string {
+  if (score >= 0.9) return 'Excellent — you have this down.'
+  if (score >= 0.75) return 'Solid work — a few details to tighten up.'
+  if (score >= 0.5) return 'Getting there — review the misses below.'
+  return 'Worth another pass — start with the notes for the missed topics.'
+}
+
+function formatMcqAnswer(answer: string, options?: string[] | null): string {
+  if (!answer) return '—'
+  if (options) {
+    if (/^[0-3]$/.test(answer)) return options[Number(answer)] ?? answer
+    if (/^[A-D]$/i.test(answer)) {
+      return options[answer.toUpperCase().charCodeAt(0) - 65] ?? answer
+    }
+  }
+  return answer
+}
+
 export function QuizPanel() {
   const {
     activeDocId,
@@ -31,6 +51,7 @@ export function QuizPanel() {
     quizTopicId,
     closePanel,
     addToast,
+    openPanel,
     refreshStats,
     refreshTopics,
     refreshDashboard,
@@ -49,7 +70,7 @@ export function QuizPanel() {
   const autoRan = useRef(false)
 
   const generate = useCallback(
-    async (topicOverride?: string | null) => {
+    async (topicOverride?: string | null, retryQuestionIds?: string[]) => {
       if (!activeDocId) {
         addToast('error', 'Upload a document first.')
         return
@@ -58,8 +79,9 @@ export function QuizPanel() {
       try {
         const generated = await api.generateQuiz({
           documentId: activeDocId,
-          topicId: topicOverride ?? topicId,
-          count,
+          topicId: retryQuestionIds ? null : (topicOverride ?? topicId),
+          retryQuestionIds,
+          count: retryQuestionIds ? Math.min(retryQuestionIds.length, 15) : count,
           difficulty,
         })
         if (generated.questions.length === 0) {
@@ -156,6 +178,45 @@ export function QuizPanel() {
     setAnswers({})
     setIndex(0)
   }
+
+  const correctResults = useMemo(
+    () => result?.results.filter((item) => item.correct) ?? [],
+    [result],
+  )
+  const wrongResults = useMemo(
+    () => result?.results.filter((item) => !item.correct) ?? [],
+    [result],
+  )
+  const correctCount = correctResults.length
+
+  const topicBreakdown = useMemo(() => {
+    if (!result) return []
+    const rows = new Map<
+      string,
+      { topicId: string | null; name: string; total: number; correct: number }
+    >()
+    for (const item of result.results) {
+      const key = item.topicId ?? 'general'
+      const row = rows.get(key) ?? {
+        topicId: item.topicId ?? null,
+        name: item.topicId
+          ? topics.find((topic) => topic.id === item.topicId)?.name ?? 'Topic'
+          : 'General',
+        total: 0,
+        correct: 0,
+      }
+      row.total += 1
+      if (item.correct) row.correct += 1
+      rows.set(key, row)
+    }
+    return [...rows.values()]
+  }, [result, topics])
+
+  const retryWrong = useCallback(async () => {
+    const ids = result?.results.filter((item) => !item.correct).map((item) => item.questionId) ?? []
+    if (ids.length === 0) return
+    await generate(null, ids)
+  }, [result, generate])
 
   return (
     <PanelShell
@@ -347,98 +408,229 @@ export function QuizPanel() {
 
       {phase === 'results' && result && (
         <div className="flex flex-col gap-4">
-          <div className="glass-soft p-4 text-center">
-            <p className="tiny uppercase tracking-wide muted">Score</p>
-            <p className="mt-1 text-4xl font-medium" style={{ fontFamily: 'var(--font-heading)' }}>
-              {percent(result.score)}
-            </p>
-            <p className="tiny muted mt-1">
-              {result.results.filter((item) => item.correct).length} of {result.results.length}{' '}
-              correct
-            </p>
+          <div className="glass-soft p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="tiny uppercase tracking-wide muted">Score</p>
+                <p className="mt-1 text-4xl font-medium" style={{ fontFamily: 'var(--font-heading)' }}>
+                  {percent(result.score)}
+                </p>
+                <p className="tiny muted mt-1">
+                  {correctCount} of {result.results.length} correct
+                </p>
+              </div>
+              <span
+                className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                style={{
+                  background:
+                    result.score >= 0.75
+                      ? 'rgba(127,214,176,.2)'
+                      : result.score >= 0.5
+                        ? 'rgba(246,181,109,.2)'
+                        : 'rgba(239,123,123,.2)',
+                  color:
+                    result.score >= 0.75
+                      ? 'var(--strong)'
+                      : result.score >= 0.5
+                        ? 'var(--amber)'
+                        : 'var(--weak)',
+                }}
+              >
+                {result.score >= 0.75 ? (
+                  <Check size={16} strokeWidth={2} />
+                ) : (
+                  <AlertTriangle size={16} strokeWidth={1.5} />
+                )}
+              </span>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed muted">{verdictFor(result.score)}</p>
           </div>
 
-          <div className="flex flex-col gap-3">
-            {result.results.map((item, itemIndex) => (
-              <div key={item.questionId} className="glass-soft p-3">
-                <div className="flex items-start gap-2">
-                  <span
-                    className="mt-[1px] flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
-                    style={{
-                      background: item.correct ? 'rgba(127,214,176,.2)' : 'rgba(239,123,123,.2)',
-                      color: item.correct ? 'var(--strong)' : 'var(--weak)',
-                    }}
-                  >
-                    {item.correct ? (
-                      <Check size={12} strokeWidth={2} />
-                    ) : (
-                      <X size={12} strokeWidth={2} />
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs leading-relaxed">
-                      <span className="muted">{itemIndex + 1}.</span> {item.question}
-                    </p>
+          {topicBreakdown.length > 0 && result.results.some((item) => item.topicId) && (
+            <div className="glass-soft p-3">
+              <p className="tiny uppercase tracking-wide muted">By topic</p>
+              <div className="mt-2 flex flex-col gap-2">
+                {topicBreakdown.map((row) => {
+                  const pct = row.total > 0 ? Math.round((row.correct / row.total) * 100) : 0
+                  return (
+                    <div key={row.topicId ?? 'general'} className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-xs">{row.name}</span>
+                      <span className="tiny muted">
+                        {row.correct}/{row.total}
+                      </span>
+                      <span className="progress-track shrink-0" style={{ width: 64 }}>
+                        <span className="progress-fill block" style={{ width: `${pct}%` }} />
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
-                    {item.type === 'mcq' && item.options && (
-                      <p className="tiny mt-1 muted">
-                        Your answer:{' '}
-                        <span className="text-white">
-                          {item.answer !== ''
-                            ? (item.options[Number(item.answer)] ?? '—')
-                            : '—'}
-                        </span>
-                        {!item.correct && item.correctIndex != null && (
-                          <>
-                            {' · '}Correct:{' '}
-                            <span style={{ color: 'var(--strong)' }}>
-                              {item.options[item.correctIndex]}
+          {wrongResults.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <p className="tiny uppercase tracking-wide muted">
+                Review · {wrongResults.length} to fix
+              </p>
+              {wrongResults.map((item) => {
+                const itemNumber =
+                  result.results.findIndex((entry) => entry.questionId === item.questionId) + 1
+                const topicName = item.topicId
+                  ? topics.find((topic) => topic.id === item.topicId)?.name ?? 'this topic'
+                  : null
+                return (
+                  <div key={item.questionId} className="glass-soft p-3">
+                    <div className="flex items-start gap-2">
+                      <span
+                        className="mt-[1px] flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                        style={{ background: 'rgba(239,123,123,.2)', color: 'var(--weak)' }}
+                      >
+                        <X size={12} strokeWidth={2} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="tiny uppercase tracking-wide muted">
+                          Question {itemNumber} · {item.type === 'mcq' ? 'Multiple choice' : 'Short answer'}
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed">{item.question}</p>
+
+                        <div className="mt-2 flex flex-col gap-1">
+                          <p className="tiny muted">
+                            Your answer:{' '}
+                            <span style={{ color: 'var(--weak)' }}>
+                              {item.type === 'mcq'
+                                ? formatMcqAnswer(item.answer, item.options)
+                                : item.answer || '—'}
                             </span>
-                          </>
+                          </p>
+                          <p className="tiny muted">
+                            Correct answer:{' '}
+                            <span style={{ color: 'var(--strong)' }}>
+                              {item.type === 'mcq' && item.options && item.correctIndex != null
+                                ? item.options[item.correctIndex]
+                                : item.referenceAnswer || '—'}
+                            </span>
+                          </p>
+                        </div>
+
+                        {item.feedback && (
+                          <p className="mt-2 text-[11px] leading-relaxed muted">{item.feedback}</p>
                         )}
-                      </p>
-                    )}
+                        {item.explanation && item.explanation !== item.feedback && (
+                          <p className="mt-1 text-[11px] leading-relaxed muted">
+                            {item.explanation}
+                          </p>
+                        )}
 
-                    {item.type === 'short' && (
-                      <p className="tiny mt-1 muted">
-                        Your answer: <span className="text-white">{item.answer || '—'}</span>
-                      </p>
-                    )}
-
-                    {item.type === 'short' && (
-                      <p className="tiny mt-1 muted">
-                        Reference: <span style={{ color: 'var(--strong)' }}>{item.referenceAnswer}</span>
-                      </p>
-                    )}
-
-                    <p className="mt-1 text-[11px] leading-relaxed muted">{item.feedback || item.explanation}</p>
-
-                    <div className="mt-1 flex items-center gap-2">
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
                           {item.sourcePage != null && (
                             <button
                               type="button"
                               className="source-chip"
-                              onClick={() => void openDocumentPage(activeDocument?.storage_path, item.sourcePage)}
+                              onClick={() =>
+                                void openDocumentPage(activeDocument?.storage_path, item.sourcePage)
+                              }
                             >
                               <ChevronRight size={10} strokeWidth={1.5} />
                               {pageLabel(activeDocument?.name, item.sourcePage)}
                             </button>
                           )}
-                      {item.score < 1 && !item.correct && (
-                        <span className="tiny" style={{ color: 'var(--weak)' }}>
-                          <AlertTriangle size={10} strokeWidth={1.5} className="inline" /> Review this
-                        </span>
-                      )}
+                          {item.topicId && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              onClick={() => openPanel('learn', { topicId: item.topicId ?? undefined })}
+                              title={topicName ? `Read the notes for ${topicName}` : undefined}
+                            >
+                              <BookOpen size={13} strokeWidth={1.5} />
+                              Read the notes for this topic
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </div>
-            ))}
-          </div>
+                )
+              })}
+            </div>
+          )}
 
-          <button type="button" className="btn btn-primary w-full" onClick={reset}>
-            Start another quiz
-          </button>
+          {wrongResults.length === 0 && (
+            <div className="glass-soft p-4 text-center text-xs muted">
+              No misses to review — every question was correct.
+            </div>
+          )}
+
+          {correctResults.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <p className="tiny uppercase tracking-wide muted">
+                Correct · {correctResults.length}
+              </p>
+              {correctResults.map((item) => (
+                <details key={item.questionId} className="glass-soft px-3 py-2">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 text-xs">
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
+                      style={{ background: 'rgba(127,214,176,.2)', color: 'var(--strong)' }}
+                    >
+                      <Check size={10} strokeWidth={2} />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{item.question}</span>
+                  </summary>
+                  <div className="mt-2 border-t border-white/10 pt-2">
+                    <p className="tiny muted">
+                      Your answer:{' '}
+                      <span className="text-white">
+                        {item.type === 'mcq'
+                          ? formatMcqAnswer(item.answer, item.options)
+                          : item.answer || '—'}
+                      </span>
+                    </p>
+                    {item.explanation && (
+                      <p className="mt-1 text-[11px] leading-relaxed muted">{item.explanation}</p>
+                    )}
+                    {item.sourcePage != null && (
+                      <button
+                        type="button"
+                        className="source-chip mt-2"
+                        onClick={() =>
+                          void openDocumentPage(activeDocument?.storage_path, item.sourcePage)
+                        }
+                      >
+                        <ChevronRight size={10} strokeWidth={1.5} />
+                        {pageLabel(activeDocument?.name, item.sourcePage)}
+                      </button>
+                    )}
+                  </div>
+                </details>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            {wrongResults.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary w-full"
+                onClick={() => void retryWrong()}
+                disabled={busy}
+              >
+                {busy ? (
+                  <Loader2 size={15} strokeWidth={1.5} className="spin" />
+                ) : (
+                  <RotateCcw size={15} strokeWidth={1.5} />
+                )}
+                Retry wrong questions ({wrongResults.length})
+              </button>
+            )}
+            <button
+              type="button"
+              className={`btn w-full ${wrongResults.length > 0 ? 'btn-ghost' : 'btn-primary'}`}
+              onClick={reset}
+            >
+              Start another quiz
+            </button>
+          </div>
         </div>
       )}
     </PanelShell>

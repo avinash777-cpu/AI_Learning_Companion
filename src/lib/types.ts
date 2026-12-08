@@ -124,6 +124,7 @@ export interface Quiz {
 
 export interface AttemptResult {
   questionId: string
+  topicId?: string | null
   question: string
   type: QuestionType
   answer: string

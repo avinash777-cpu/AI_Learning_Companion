@@ -177,7 +177,7 @@ export function UploadCard() {
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-2xl px-3 py-5 text-center transition-colors"
+        className="upload-dropzone mt-3 flex cursor-pointer flex-col items-center justify-center rounded-2xl px-3 py-5 text-center transition-colors"
         style={{
           border: `1px dashed ${dragging ? 'var(--amber)' : 'rgba(255,255,255,.24)'}`,
           background: dragging ? 'rgba(246,181,109,.08)' : 'rgba(255,255,255,.03)',
@@ -185,7 +185,7 @@ export function UploadCard() {
       >
         <Upload size={18} strokeWidth={1.5} style={{ color: 'var(--amber)' }} />
         <p className="mt-2 text-xs">Drop a PDF or PowerPoint (.pptx) or click to browse</p>
-        <p className="tiny muted mt-1">PDF or PowerPoint (.pptx) · up to {MAX_UPLOAD_MB} MB</p>
+        <p className="upload-dropzone-subtitle tiny muted mt-1">PDF or PowerPoint (.pptx) · up to {MAX_UPLOAD_MB} MB</p>
       </div>
 
       <input
@@ -202,7 +202,7 @@ export function UploadCard() {
 
       {documents.length > 0 && (
         <div className="documents-scroll">
-          <ul className="mt-3 flex flex-col gap-1.5">
+          <ul className="flex flex-col">
           {documents.map((doc) => {
             const meta = statusMeta(doc)
             const active = doc.id === activeDocId

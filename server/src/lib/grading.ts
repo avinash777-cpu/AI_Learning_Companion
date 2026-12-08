@@ -41,6 +41,24 @@ export async function gradeShortAnswer(
 ): Promise<{ score: number; feedback: string }> {
   if (!answer.trim()) return { score: 0, feedback: 'No answer given.' }
 
+  // Deterministic checks first so submitting the stored reference answer
+  // always scores full marks and an unrelated answer always scores zero.
+  const normalizedAnswer = answer.trim().toLowerCase().replace(/\s+/g, ' ')
+  const normalizedReference = referenceAnswer.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (normalizedAnswer && normalizedAnswer === normalizedReference) {
+    return { score: 1, feedback: 'Correct — matches the expected answer.' }
+  }
+  const overlap = keywordOverlapScore(referenceAnswer, answer)
+  if (overlap === 1) {
+    return { score: 1, feedback: 'Correct — covers all the key ideas.' }
+  }
+  if (overlap === 0) {
+    return {
+      score: 0,
+      feedback: `Not quite. The expected answer is: ${referenceAnswer}`,
+    }
+  }
+
   const prompt = [
     'Grade the student answer against the reference answer.',
     'Rubric: 1 = fully correct and complete; 0.75 = mostly correct; 0.5 = partially correct;',
