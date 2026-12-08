@@ -6,7 +6,7 @@ export function TopicsCard() {
   const { topics, topicStats, activeDocument } = useApp()
 
   return (
-    <GlassPanel as="section" className="rail-card" aria-label="Topics">
+    <GlassPanel as="section" className="rail-card topics-card" aria-label="Topics" style={{ flex: '1 1 auto', minHeight: '140px' }}>
       <div className="flex items-center justify-between">
         <h2 className="panel-title">Topics</h2>
         <span className="tiny muted">{topics.length}</span>
@@ -21,23 +21,25 @@ export function TopicsCard() {
             : 'Upload a document to see topics.'}
         </p>
       ) : (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {topics.map((topic) => {
-            const stat = topicStats.find((item) => item.topic_id === topic.id)
-            const strength = strengthOf(stat)
-            return (
-              <span
-                key={topic.id}
-                className={chipClass(strength)}
-                title={`${topic.name} — ${strengthLabel(strength)}${
-                  topic.summary ? `\n${topic.summary}` : ''
-                }`}
-              >
-                <span className="chip-dot" style={{ background: dotColor(strength) }} />
-                <span className="truncate">{topic.name}</span>
-              </span>
-            )
-          })}
+        <div className="topics-scroll">
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {topics.map((topic) => {
+              const stat = topicStats.find((item) => item.topic_id === topic.id)
+              const strength = strengthOf(stat)
+              return (
+                <span
+                  key={topic.id}
+                  className={chipClass(strength)}
+                  title={`${topic.name} — ${strengthLabel(strength)}${
+                    topic.summary ? `\n${topic.summary}` : ''
+                  }`}
+                >
+                  <span className="chip-dot" style={{ background: dotColor(strength) }} />
+                  <span className="truncate">{topic.name}</span>
+                </span>
+              )
+            })}
+          </div>
         </div>
       )}
 

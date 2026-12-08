@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
 import { openDocumentPage } from '../../lib/document'
 import { supabase } from '../../lib/supabase'
+import { pageLabel } from '../../lib/types'
 import { PanelShell } from '../../components/PanelShell'
 
 export function RoadmapPanel() {
@@ -135,7 +136,7 @@ export function RoadmapPanel() {
                       className="source-chip"
                       onClick={() => void openDocumentPage(activeDocument?.storage_path, page)}
                     >
-                      p.{page}
+                      {pageLabel(activeDocument?.name, page)}
                     </button>
                   ))}
                   <span className="tiny muted">

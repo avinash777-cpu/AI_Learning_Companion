@@ -9,10 +9,10 @@ export function CenterCaption() {
   const text = useMemo(() => {
     if (!configured) return 'Add your Supabase keys to connect.'
     if (!session) return 'Sign in to start learning.'
-    if (documents.length === 0) return 'Upload a PDF to begin'
+    if (documents.length === 0) return 'Upload a PDF or PowerPoint (.pptx) to begin'
     if (documents.some((doc) => doc.status === 'processing')) return 'Reading your notes…'
     if (!activeDocument) return 'Select a document to continue.'
-    if (activeDocument.status === 'failed') return 'That PDF could not be read. Try another.'
+    if (activeDocument.status === 'failed') return 'That file could not be read. Try another.'
     if (activeDocument.status === 'uploading') return 'Uploading your document…'
 
     const assessed: { stat: (typeof topicStats)[number]; topic: (typeof topics)[number] }[] = []

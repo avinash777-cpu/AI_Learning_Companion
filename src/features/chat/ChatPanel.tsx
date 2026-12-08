@@ -5,6 +5,7 @@ import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
 import { supabase } from '../../lib/supabase'
 import type { ChatMessage, Source } from '../../lib/types'
+import { pageLabel } from '../../lib/types'
 import { PanelShell } from '../../components/PanelShell'
 
 export function ChatPanel() {
@@ -139,7 +140,7 @@ export function ChatPanel() {
     >
       <div className="chat-scroll">
         {!activeDocId && (
-          <p className="text-xs muted">Upload a PDF to start asking questions.</p>
+          <p className="text-xs muted">Upload a PDF or PowerPoint (.pptx) to start asking questions.</p>
         )}
 
         {activeDocId && loading && (
@@ -173,7 +174,7 @@ export function ChatPanel() {
                     title={source.snippet}
                   >
                     <FileText size={10} strokeWidth={1.5} />
-                    {source.documentName} · p.{source.page ?? '?'}
+                    {source.documentName} · {pageLabel(source.documentName, source.page ?? null)}
                   </button>
                 ))}
               </div>
@@ -197,7 +198,7 @@ export function ChatPanel() {
                     onClick={() => setActiveSource(source)}
                   >
                     <FileText size={10} strokeWidth={1.5} />
-                    {source.documentName} · p.{source.page ?? '?'}
+                    {source.documentName} · {pageLabel(source.documentName, source.page ?? null)}
                   </button>
                 ))}
               </div>
@@ -209,7 +210,7 @@ export function ChatPanel() {
           <div className="glass-soft p-2 text-[11px] leading-relaxed">
             <div className="mb-1 flex items-center justify-between gap-2">
               <span style={{ color: 'var(--amber)' }}>
-                {activeSource.documentName} · p.{activeSource.page ?? '?'}
+                {activeSource.documentName} · {pageLabel(activeSource.documentName, activeSource.page ?? null)}
               </span>
               <button
                 type="button"
@@ -232,7 +233,7 @@ export function ChatPanel() {
           className="field resize-none"
           style={{ height: 44, paddingTop: 12 }}
           rows={1}
-          placeholder={activeDocId ? 'Ask a question…' : 'Upload a PDF first'}
+          placeholder={activeDocId ? 'Ask a question…' : 'Upload a PDF or PowerPoint first'}
           value={input}
           disabled={!activeDocId || streaming}
           onChange={(event) => setInput(event.target.value)}

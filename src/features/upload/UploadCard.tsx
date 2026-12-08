@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { AlertTriangle, Check, FileText, Loader2, Upload } from 'lucide-react'
+import { AlertTriangle, Check, FileText, Loader2, Upload, X } from 'lucide-react'
 import { GlassPanel } from '../../components/GlassPanel'
 import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
@@ -8,8 +8,26 @@ import { supabase, uploadWithProgress } from '../../lib/supabase'
 import type { DocumentRow } from '../../lib/types'
 import { formatBytes } from '../../lib/utils'
 
-const MAX_UPLOAD_MB = Number(import.meta.env.VITE_MAX_UPLOAD_MB ?? 1024) || 1024
+const MAX_UPLOAD_MB = Number(import.meta.env.VITE_MAX_UPLOAD_MB ?? 50) || 50
 const MAX_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+const UPLOAD_TIMEOUT_MS = 120_000
+
+function isSupportedFile(file: File): boolean {
+  const name = file.name.toLowerCase()
+  return (
+    file.type === 'application/pdf' ||
+    name.endsWith('.pdf') ||
+    file.type === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+    name.endsWith('.pptx')
+  )
+}
+
+function fileTypeLabel(file: File): 'pdf' | 'pptx' | 'unsupported' {
+  const name = file.name.toLowerCase()
+  if (name.endsWith('.pptx')) return 'pptx'
+  if (name.endsWith('.pdf')) return 'pdf'
+  return 'unsupported'
+}
 
 function statusMeta(doc: DocumentRow) {
   switch (doc.status) {
@@ -41,26 +59,42 @@ export function UploadCard() {
   const [dragging, setDragging] = useState(false)
   const [progress, setProgress] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState(false)
+  const [abortController, setAbortController] = useState<AbortController | null>(null)
 
   const updateDoc = async (id: string, patch: Partial<DocumentRow>) => {
     await supabase.from('documents').update(patch).eq('id', id)
   }
 
+  const cancelUpload = () => {
+    abortController?.abort()
+    setAbortController(null)
+    setBusy(false)
+    setProgress({})
+  }
+
   const handleFile = async (file: File) => {
     if (!userId || !session) return
-    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      addToast('error', 'Only PDF files are supported.')
+    if (!isSupportedFile(file)) {
+      addToast('error', 'Unsupported file. Upload a PDF or PowerPoint (.pptx).')
       return
     }
     if (file.size > MAX_BYTES) {
-      addToast('error', `That PDF is larger than ${MAX_UPLOAD_MB} MB.`)
+      addToast('error', `This file is larger than ${MAX_UPLOAD_MB} MB. Please upload a smaller file.`)
       return
     }
 
     const id = crypto.randomUUID()
-    const path = `${userId}/${id}.pdf`
+    const ext = fileTypeLabel(file) === 'pptx' ? '.pptx' : '.pdf'
+    const path = `${userId}/${id}${ext}`
     setBusy(true)
     setProgress((current) => ({ ...current, [id]: 0 }))
+
+    const controller = new AbortController()
+    setAbortController(controller)
+
+    const timeoutId = setTimeout(() => {
+      controller.abort()
+    }, UPLOAD_TIMEOUT_MS)
 
     try {
       const { error: insertError } = await supabase.from('documents').insert({
@@ -80,6 +114,8 @@ export function UploadCard() {
         setProgress((current) => ({ ...current, [id]: fraction }))
       })
 
+      clearTimeout(timeoutId)
+
       await updateDoc(id, { status: 'processing' })
       await refreshDocuments()
 
@@ -90,11 +126,17 @@ export function UploadCard() {
       const stillActive = rows.some((row) => row.id === id)
       if (stillActive) await refreshTopics(id)
     } catch (error) {
-      const message = (error as Error).message || 'Could not process this PDF.'
-      await updateDoc(id, { status: 'failed', error: message })
-      await refreshDocuments()
-      addToast('error', message)
+      clearTimeout(timeoutId)
+      if ((error as Error).name === 'AbortError') {
+        addToast('error', 'Upload timed out. Please try a smaller file or check your connection.')
+      } else {
+        const message = (error as Error).message || 'Could not process this file.'
+        await updateDoc(id, { status: 'failed', error: message })
+        await refreshDocuments()
+        addToast('error', message)
+      }
     } finally {
+      setAbortController(null)
       setProgress((current) => {
         const next = { ...current }
         delete next[id]
@@ -121,7 +163,7 @@ export function UploadCard() {
       <div
         role="button"
         tabIndex={0}
-        aria-label="Upload a PDF"
+        aria-label="Upload a PDF or PowerPoint"
         onClick={() => inputRef.current?.click()}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -142,14 +184,14 @@ export function UploadCard() {
         }}
       >
         <Upload size={18} strokeWidth={1.5} style={{ color: 'var(--amber)' }} />
-        <p className="mt-2 text-xs">Drop a PDF or click to browse</p>
-        <p className="tiny muted mt-1">PDF only · up to {MAX_UPLOAD_MB} MB</p>
+        <p className="mt-2 text-xs">Drop a PDF or PowerPoint (.pptx) or click to browse</p>
+        <p className="tiny muted mt-1">PDF or PowerPoint (.pptx) · up to {MAX_UPLOAD_MB} MB</p>
       </div>
 
       <input
         ref={inputRef}
         type="file"
-        accept="application/pdf,.pdf"
+        accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0]
@@ -159,7 +201,8 @@ export function UploadCard() {
       />
 
       {documents.length > 0 && (
-        <ul className="mt-3 flex flex-col gap-1.5">
+        <div className="documents-scroll">
+          <ul className="mt-3 flex flex-col gap-1.5">
           {documents.map((doc) => {
             const meta = statusMeta(doc)
             const active = doc.id === activeDocId
@@ -207,10 +250,28 @@ export function UploadCard() {
               </li>
             )
           })}
-        </ul>
+          </ul>
+        </div>
       )}
 
-      {busy && (
+      {busy && abortController && (
+        <div className="mt-2 flex items-center gap-2">
+          <p className="tiny muted" aria-live="polite">
+            Uploading… {Math.round(Date.now() % 1000) / 10}s
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={cancelUpload}
+            aria-label="Cancel upload"
+          >
+            <X size={12} strokeWidth={1.5} />
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {busy && !abortController && (
         <p className="tiny muted mt-2" aria-live="polite">
           Working on it…
         </p>

@@ -17,8 +17,10 @@ export interface TextChunk {
  */
 export async function extractPdfPages(buffer: Buffer): Promise<PdfPage[]> {
   const pages: PdfPage[] = []
+  // Always work on a fresh copy so pdfjs never detaches a shared ArrayBuffer.
+  const safeBuffer = Buffer.from(buffer)
 
-  const data = await pdfParse(buffer, {
+  const data = await pdfParse(safeBuffer, {
     pagerender: async (pageData) => {
       const pageIndex =
         typeof pageData.pageIndex === 'number' ? pageData.pageIndex : pages.length

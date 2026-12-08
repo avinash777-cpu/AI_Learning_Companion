@@ -423,7 +423,8 @@ html[data-perf='lite'] .top-bar-menu {
   gap: 20px;
   padding: 60px;
   z-index: 20;
-  overflow-y: auto;
+  min-height: 0;
+  overflow: hidden;
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
@@ -444,6 +445,35 @@ html[data-perf='lite'] .top-bar-menu {
 .rail-card {
   --glass-radius: 22px;
   padding: 18px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Documents card: document list scrolls internally, capped at ~2 visible rows */
+.documents-scroll {
+  max-height: 96px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-right: 4px;
+  margin-right: -4px;
+}
+.documents-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Topics card: chip list scrolls internally with soft fade at bottom */
+.topics-scroll {
+  flex: 1 1 auto;
+  min-height: 140px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-right: 4px;
+  margin-right: -4px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent 100%);
+}
+.topics-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 /* Protected center stage: nothing may be placed here. */

@@ -13,6 +13,7 @@ import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
 import { openDocumentPage } from '../../lib/document'
 import type { Quiz, SubmitResult } from '../../lib/types'
+import { pageLabel } from '../../lib/types'
 import { percent } from '../../lib/utils'
 import { PanelShell } from '../../components/PanelShell'
 
@@ -239,7 +240,7 @@ export function QuizPanel() {
             Generate quiz
           </button>
 
-          {!activeDocId && <p className="text-xs muted">Upload a PDF first.</p>}
+          {!activeDocId && <p className="text-xs muted">Upload a PDF or PowerPoint first.</p>}
         </div>
       )}
 
@@ -413,16 +414,16 @@ export function QuizPanel() {
                     <p className="mt-1 text-[11px] leading-relaxed muted">{item.feedback || item.explanation}</p>
 
                     <div className="mt-1 flex items-center gap-2">
-                      {item.sourcePage != null && (
-                        <button
-                          type="button"
-                          className="source-chip"
-                          onClick={() => void openDocumentPage(activeDocument?.storage_path, item.sourcePage)}
-                        >
-                          <ChevronRight size={10} strokeWidth={1.5} />
-                          p.{item.sourcePage}
-                        </button>
-                      )}
+                          {item.sourcePage != null && (
+                            <button
+                              type="button"
+                              className="source-chip"
+                              onClick={() => void openDocumentPage(activeDocument?.storage_path, item.sourcePage)}
+                            >
+                              <ChevronRight size={10} strokeWidth={1.5} />
+                              {pageLabel(activeDocument?.name, item.sourcePage)}
+                            </button>
+                          )}
                       {item.score < 1 && !item.correct && (
                         <span className="tiny" style={{ color: 'var(--weak)' }}>
                           <AlertTriangle size={10} strokeWidth={1.5} className="inline" /> Review this

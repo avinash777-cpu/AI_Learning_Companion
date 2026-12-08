@@ -1,8 +1,8 @@
 import { supabase } from './supabase'
 
 /**
- * Opens a short-lived signed URL for the user's own stored PDF,
- * deep-linked to a page when the browser's PDF viewer supports it.
+ * Opens a short-lived signed URL for the user's own stored document,
+ * deep-linked to a page/slide when the browser's viewer supports it.
  */
 export async function openDocumentPage(
   storagePath: string | null | undefined,

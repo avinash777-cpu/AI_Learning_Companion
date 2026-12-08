@@ -102,12 +102,16 @@ chatRouter.post(
         .map((row, index) => {
           const pages =
             row.page_end && row.page_end !== row.page_start
-              ? `p.${row.page_start}-${row.page_end}`
-              : `p.${row.page_start}`
+              ? `s.${row.page_start}-${row.page_end}`
+              : `s.${row.page_start}`
           return `[${index + 1}] (${pages}) ${row.content}`
         })
         .join('\n\n')
 
+      const isPptxDoc = document.name.toLowerCase().endsWith('.pptx')
+      const citationInstruction = isPptxDoc
+        ? 'Cite slides inline like (Slide 4).'
+        : 'Cite pages inline like (p. 4).'
       const messages = [
         {
           role: 'system' as const,
@@ -115,7 +119,9 @@ chatRouter.post(
             'You are a study assistant for a single document. Answer the question using ONLY the ' +
             'context below. If the context does not contain the answer, reply exactly: ' +
             '"I don\'t have enough information in this document to answer that." ' +
-            'Never use outside knowledge. Cite pages inline like (p. 4). Be concise and clear.',
+            'Never use outside knowledge. ' +
+            citationInstruction +
+            ' Be concise and clear.',
         },
         {
           role: 'user' as const,

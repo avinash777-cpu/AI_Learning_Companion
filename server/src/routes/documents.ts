@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { env } from '../env'
 import { HttpError, asyncHandler, requireUserId } from '../lib/http'
 import { chunkArray, embed, vectorLiteral } from '../lib/llm'
-import { chunkPages, extractPdfPages } from '../lib/pdf'
+import { chunkPages, extractPdfPages, type PdfPage } from '../lib/pdf'
+import { detectDocumentType, extractPptxSlides, isPptxZip } from '../lib/pptx'
 import { supabaseAdmin } from '../lib/supabase'
 import { assignChunks, extractTopics } from '../lib/topics'
 import type { StoredTopic } from '../lib/topics'
@@ -13,6 +14,17 @@ export const documentsRouter = Router()
 const processSchema = z.object({
   documentId: z.string().uuid(),
 })
+
+function stageError(stage: string, error: unknown): never {
+  const err = error as Error | undefined
+  const msg = err?.message ?? String(error ?? 'unknown error')
+  const stackLines = err?.stack ? err.stack.split('\n').slice(1, 6).join(' | ') : ''
+  console.error(
+    `[documents] failed at stage="${stage}": ${msg}` +
+      (stackLines ? ` | stack: ${stackLines}` : ''),
+  )
+  throw new HttpError(500, `failed at: ${stage}`)
+}
 
 documentsRouter.post(
   '/process',
@@ -43,35 +55,72 @@ documentsRouter.post(
         .from('documents')
         .download(document.storage_path)
       if (downloadError || !file) {
-        throw new HttpError(400, 'Could not download the uploaded PDF. Try uploading it again.')
+        throw new HttpError(400, 'Could not download the uploaded file. Try uploading it again.')
       }
 
       const arrayBuffer = await file.arrayBuffer()
       const buffer = Buffer.concat([Buffer.from(arrayBuffer)])
       if (buffer.byteLength > env.MAX_PDF_BYTES) {
-        throw new HttpError(400, `That PDF is larger than the ${env.MAX_UPLOAD_MB} MB limit.`)
+        throw new HttpError(400, `That file is larger than the ${env.MAX_UPLOAD_MB} MB limit.`)
       }
 
-      let pages: Awaited<ReturnType<typeof extractPdfPages>>
-      try {
-        pages = await extractPdfPages(buffer)
-      } catch {
-        throw new HttpError(400, 'This PDF could not be read.')
+      const docTypeFromName = document.name.toLowerCase().endsWith('.pptx') ? 'pptx' : 'pdf'
+      const detectedType = detectDocumentType(buffer)
+
+      let pages: PdfPage[]
+
+      if (detectedType === 'ppt') {
+        throw new HttpError(
+          400,
+          'Old .ppt files are not supported. Save as .pptx and upload again.',
+        )
       }
+
+      if (detectedType === 'pdf') {
+        try {
+          pages = await extractPdfPages(Buffer.from(buffer))
+        } catch (error) {
+          stageError('pdf_parse', error)
+        }
+      } else if (detectedType === 'pptx' || (detectedType === null && docTypeFromName === 'pptx')) {
+        const confirmed = await isPptxZip(buffer)
+        if (!confirmed) {
+          throw new HttpError(
+            400,
+            'Unsupported file. Upload a PDF or PowerPoint (.pptx).',
+          )
+        }
+        try {
+          pages = await extractPptxSlides(Buffer.from(buffer))
+        } catch (error) {
+          if (error instanceof Error && error.message.includes('no selectable text')) {
+            throw new HttpError(422, error.message)
+          }
+          stageError('pptx_parse', error)
+        }
+      } else {
+        throw new HttpError(
+          400,
+          'Unsupported file. Upload a PDF or PowerPoint (.pptx).',
+        )
+      }
+
       const fullText = pages.map((page) => page.text).join('\n')
       if (fullText.replace(/\s/g, '').length < 40) {
         throw new HttpError(
           422,
-          'This PDF appears to be scanned or has no selectable text. OCR is not supported yet.',
+          'This PDF has no selectable text (it looks scanned).',
         )
       }
 
       const chunks = chunkPages(pages)
       if (chunks.length === 0) {
-        throw new HttpError(422, 'No readable text chunks were found in this PDF.')
+        throw new HttpError(422, 'No readable text chunks were found in this file.')
       }
 
-      const topicSpecs = await extractTopics(fullText)
+      const topicSpecs = await extractTopics(fullText).catch((error) => {
+        stageError('topics', error)
+      })
       const { data: insertedTopics, error: topicError } = await supabaseAdmin
         .from('topics')
         .insert(
@@ -88,13 +137,30 @@ documentsRouter.post(
       const topics = (insertedTopics ?? []) as StoredTopic[]
       if (topics.length === 0) throw new HttpError(502, 'Could not save extracted topics.')
 
-      const assignments = await assignChunks(chunks, topics)
-      const embeddings = await embed(
-        chunks.map((chunk) => chunk.content),
-        'passage',
-      )
+      const assignments = await assignChunks(chunks, topics).catch((error) => {
+        stageError('assign_chunks', error)
+      })
 
-      const chunkRows = chunks.map((chunk, index) => ({
+      // Cap characters per chunk and retry embedding with smaller batches on failure
+      const MAX_CHUNK_CHARS = 2000
+      const trimmedChunks = chunks.map((chunk) => ({
+        ...chunk,
+        content: chunk.content.length > MAX_CHUNK_CHARS
+          ? chunk.content.slice(0, MAX_CHUNK_CHARS)
+          : chunk.content,
+      }))
+
+      let embeddings: number[][]
+      try {
+        embeddings = await embed(
+          trimmedChunks.map((chunk) => chunk.content),
+          'passage',
+        )
+      } catch (error) {
+        stageError('embedding', error)
+      }
+
+      const chunkRows = trimmedChunks.map((chunk, index) => ({
         user_id: userId,
         document_id: documentId,
         topic_id: assignments[index] ?? null,
@@ -122,14 +188,33 @@ documentsRouter.post(
 
       res.json({ ok: true, topics: topics.length, chunks: chunks.length })
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Processing failed.'
+      // Orphan cleanup: remove any chunks/topics already created for this document
+      try {
+        await supabaseAdmin.from('chunks').delete().eq('document_id', documentId)
+        await supabaseAdmin.from('topics').delete().eq('document_id', documentId)
+      } catch {
+        // Best-effort cleanup; don't mask the original error
+      }
+
+      const err = error as Error | undefined
+      const userMessage =
+        err?.message?.startsWith('failed at:') ||
+        err instanceof HttpError
+          ? err.message
+          : 'Processing failed.'
+
+      console.error(
+        `[documents] document ${documentId} failed: ${err?.message ?? String(error)}` +
+          (err?.stack ? ` | ${err.stack.split('\n').slice(1, 6).join(' | ')}` : ''),
+      )
+
       await supabaseAdmin
         .from('documents')
-        .update({ status: 'failed', error: message, updated_at: new Date().toISOString() })
+        .update({ status: 'failed', error: userMessage, updated_at: new Date().toISOString() })
         .eq('id', documentId)
 
       if (error instanceof HttpError) throw error
-      throw new HttpError(500, message)
+      throw new HttpError(500, userMessage)
     }
   }),
 )

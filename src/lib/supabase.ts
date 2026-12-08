@@ -33,6 +33,7 @@ export function uploadWithProgress(
   file: File,
   accessToken: string,
   onProgress: (fraction: number) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const endpoint = `${supabaseUrl}/storage/v1/object/documents/${path}`
@@ -42,6 +43,17 @@ export function uploadWithProgress(
     xhr.setRequestHeader('apikey', supabaseAnonKey)
     xhr.setRequestHeader('x-upsert', 'true')
     xhr.setRequestHeader('Content-Type', file.type || 'application/pdf')
+
+    if (signal) {
+      signal.addEventListener(
+        'abort',
+        () => {
+          xhr.abort()
+          reject(new Error('AbortError'))
+        },
+        { once: true },
+      )
+    }
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded / event.total)

@@ -13,6 +13,17 @@ export interface DocumentRow {
   updated_at: string
 }
 
+export function documentTypeOf(name: string): 'pdf' | 'pptx' {
+  return name.toLowerCase().endsWith('.pptx') ? 'pptx' : 'pdf'
+}
+
+export function pageLabel(docName: string | null | undefined, page: number | null): string {
+  const type = docName ? documentTypeOf(docName) : 'pdf'
+  const prefix = type === 'pptx' ? 'Slide' : 'p.'
+  const pageText = page != null ? String(page) : '?'
+  return `${prefix} ${pageText}`
+}
+
 export interface Topic {
   id: string
   user_id: string
