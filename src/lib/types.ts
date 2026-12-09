@@ -158,3 +158,54 @@ export interface DashboardData {
   activity: StudyDay[]
   streak: number
 }
+
+export type MisconceptionCategory = 'conceptual' | 'careless' | 'guess' | 'unclear'
+export type MisconceptionConfidence = 'low' | 'medium' | 'high'
+export type MisconceptionStatus = 'open' | 'persisting' | 'resolved' | 'dismissed'
+
+export interface MisconceptionFollowup {
+  question: string
+  options: string[]
+  answered: boolean
+  round: number
+}
+
+export interface MisconceptionStatsNote {
+  strength: 'weak' | 'moderate' | 'strong'
+  accuracy: number
+  questionsAnswered: number
+  topicName: string | null
+}
+
+export interface Misconception {
+  id: string
+  attemptId: string
+  documentId: string
+  topicId: string | null
+  questionId: string | null
+  concept: string
+  category: MisconceptionCategory
+  confidence: MisconceptionConfidence
+  diagnosis: string
+  explanation: string
+  sourcePage: number | null
+  status: MisconceptionStatus
+  followup: MisconceptionFollowup | null
+  simplerExplanation: string | null
+  resolvedAt: string | null
+  createdAt: string
+  statsNote: MisconceptionStatsNote | null
+}
+
+export interface DiagnoseResult {
+  attemptId: string
+  misconceptions: Misconception[]
+}
+
+export interface FollowupResult {
+  correct: boolean
+  resolved: boolean
+  suggestNotes: boolean
+  simplerExplanation: string | null
+  misconception: Misconception
+}

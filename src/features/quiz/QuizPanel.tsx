@@ -3,10 +3,13 @@ import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
+  Brain,
   Check,
+  CheckCircle2,
   ChevronRight,
   ListChecks,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   X,
@@ -14,13 +17,39 @@ import {
 import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
 import { openDocumentPage } from '../../lib/document'
-import type { Quiz, SubmitResult } from '../../lib/types'
+import type { Misconception, Quiz, SubmitResult } from '../../lib/types'
 import { pageLabel } from '../../lib/types'
 import { percent } from '../../lib/utils'
 import { PanelShell } from '../../components/PanelShell'
 
 type Phase = 'setup' | 'quiz' | 'submitting' | 'results'
 type Difficulty = 'easy' | 'medium' | 'hard'
+
+type DiagnosisState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; items: Misconception[] }
+
+interface FollowupUiState {
+  open: boolean
+  selected: string | null
+  submitting: boolean
+  lastCorrect: boolean | null
+  simpler: string | null
+  suggestNotes: boolean
+}
+
+const CATEGORY_LABELS: Record<Misconception['category'], string> = {
+  conceptual: 'Conceptual',
+  careless: 'Careless slip',
+  guess: 'Guess',
+  unclear: 'Unclear',
+}
+
+function confidenceLabel(confidence: Misconception['confidence']): string {
+  return `${confidence[0].toUpperCase()}${confidence.slice(1)} confidence`
+}
 
 const COUNTS = [3, 5, 8, 10]
 const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard']
@@ -56,6 +85,8 @@ export function QuizPanel() {
     refreshTopics,
     refreshDashboard,
     refreshRoadmap,
+    refreshMisconceptions,
+    dismissMisconception,
   } = useApp()
 
   const [phase, setPhase] = useState<Phase>('setup')
@@ -68,6 +99,9 @@ export function QuizPanel() {
   const [result, setResult] = useState<SubmitResult | null>(null)
   const [busy, setBusy] = useState(false)
   const autoRan = useRef(false)
+  const diagnosisRun = useRef(0)
+  const [diagnosis, setDiagnosis] = useState<DiagnosisState>({ status: 'idle' })
+  const [followupUi, setFollowupUi] = useState<Record<string, FollowupUiState>>({})
 
   const generate = useCallback(
     async (topicOverride?: string | null, retryQuestionIds?: string[]) => {
@@ -88,10 +122,13 @@ export function QuizPanel() {
           addToast('error', 'No valid questions were generated. Try again.')
           return
         }
+        diagnosisRun.current += 1
         setQuiz(generated)
         setIndex(0)
         setAnswers({})
         setResult(null)
+        setDiagnosis({ status: 'idle' })
+        setFollowupUi({})
         setPhase('quiz')
       } catch (error) {
         addToast('error', (error as Error).message)
@@ -111,6 +148,119 @@ export function QuizPanel() {
 
   const current = quiz?.questions[index] ?? null
 
+  const runDiagnosis = useCallback(
+    async (attemptId: string) => {
+      diagnosisRun.current += 1
+      const runId = diagnosisRun.current
+      setDiagnosis({ status: 'loading' })
+      setFollowupUi({})
+      try {
+        const data = await api.diagnoseAttempt(attemptId)
+        if (diagnosisRun.current !== runId) return
+        setDiagnosis({ status: 'ready', items: data.misconceptions })
+        await refreshMisconceptions()
+      } catch (error) {
+        if (diagnosisRun.current !== runId) return
+        setDiagnosis({
+          status: 'error',
+          message:
+            (error as Error).message ||
+            'We could not analyze these answers. Please try again.',
+        })
+      }
+    },
+    [refreshMisconceptions],
+  )
+
+  const openFollowup = (id: string) => {
+    setFollowupUi((prev) => ({
+      ...prev,
+      [id]: {
+        open: true,
+        selected: prev[id]?.selected ?? null,
+        submitting: false,
+        lastCorrect: prev[id]?.lastCorrect ?? null,
+        simpler: prev[id]?.simpler ?? null,
+        suggestNotes: prev[id]?.suggestNotes ?? false,
+      },
+    }))
+  }
+
+  const selectFollowup = (id: string, value: string) => {
+    setFollowupUi((prev) => ({
+      ...prev,
+      [id]: {
+        open: true,
+        selected: value,
+        submitting: false,
+        lastCorrect: prev[id]?.lastCorrect ?? null,
+        simpler: prev[id]?.simpler ?? null,
+        suggestNotes: prev[id]?.suggestNotes ?? false,
+      },
+    }))
+  }
+
+  const submitFollowup = async (item: Misconception) => {
+    const state = followupUi[item.id]
+    if (!state || state.selected == null || state.submitting) return
+    const answer = state.selected
+    setFollowupUi((prev) => ({ ...prev, [item.id]: { ...state, submitting: true } }))
+    try {
+      const response = await api.answerMisconception(item.id, answer)
+      setDiagnosis((prev) =>
+        prev.status === 'ready'
+          ? {
+              status: 'ready',
+              items: prev.items.map((entry) =>
+                entry.id === item.id ? response.misconception : entry,
+              ),
+            }
+          : prev,
+      )
+      const nextFollowup = response.misconception.followup
+      const canRetry =
+        !response.correct && Boolean(nextFollowup) && nextFollowup?.answered === false
+      setFollowupUi((prev) => ({
+        ...prev,
+        [item.id]: {
+          open: canRetry,
+          selected: null,
+          submitting: false,
+          lastCorrect: response.correct,
+          simpler: response.simplerExplanation,
+          suggestNotes: response.suggestNotes,
+        },
+      }))
+      if (response.correct) {
+        addToast('success', 'Misconception cleared.')
+      } else if (response.suggestNotes) {
+        addToast('info', 'Review the notes for this topic to lock it in.')
+      }
+      await refreshMisconceptions()
+    } catch (error) {
+      addToast('error', (error as Error).message)
+      setFollowupUi((prev) => ({ ...prev, [item.id]: { ...state, submitting: false } }))
+    }
+  }
+
+  const dismissItem = async (item: Misconception) => {
+    try {
+      await dismissMisconception(item.id)
+      setDiagnosis((prev) =>
+        prev.status === 'ready'
+          ? { status: 'ready', items: prev.items.filter((entry) => entry.id !== item.id) }
+          : prev,
+      )
+      setFollowupUi((prev) => {
+        const next = { ...prev }
+        delete next[item.id]
+        return next
+      })
+    } catch {
+      // Toast handled by the context.
+    }
+  }
+
   const submit = useCallback(async () => {
     if (!quiz) return
     setPhase('submitting')
@@ -121,7 +271,12 @@ export function QuizPanel() {
       }))
       const submitted = await api.submitQuiz(quiz.id, payload)
       setResult(submitted)
+      setDiagnosis({ status: 'idle' })
+      setFollowupUi({})
       setPhase('results')
+      if (submitted.results.some((item) => !item.correct)) {
+        void runDiagnosis(submitted.attemptId)
+      }
       await Promise.all([
         refreshStats(),
         refreshTopics(activeDocId),
@@ -132,7 +287,17 @@ export function QuizPanel() {
       addToast('error', (error as Error).message)
       setPhase('quiz')
     }
-  }, [quiz, answers, refreshStats, refreshTopics, refreshDashboard, refreshRoadmap, activeDocId, addToast])
+  }, [
+    quiz,
+    answers,
+    refreshStats,
+    refreshTopics,
+    refreshDashboard,
+    refreshRoadmap,
+    activeDocId,
+    addToast,
+    runDiagnosis,
+  ])
 
   const advance = useCallback(() => {
     if (!quiz || !current) return
@@ -172,11 +337,14 @@ export function QuizPanel() {
   }, [quiz, index, current, answers])
 
   const reset = () => {
+    diagnosisRun.current += 1
     setPhase('setup')
     setQuiz(null)
     setResult(null)
     setAnswers({})
     setIndex(0)
+    setDiagnosis({ status: 'idle' })
+    setFollowupUi({})
   }
 
   const correctResults = useMemo(
@@ -552,6 +720,222 @@ export function QuizPanel() {
                   </div>
                 )
               })}
+            </div>
+          )}
+
+          {wrongResults.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="tiny uppercase tracking-wide muted">Why you got this wrong</p>
+                {diagnosis.status === 'loading' && (
+                  <span
+                    className="flex items-center gap-1 tiny muted"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <Loader2 size={11} strokeWidth={1.5} className="spin" />
+                    Analyzing…
+                  </span>
+                )}
+              </div>
+
+              {diagnosis.status === 'loading' && (
+                <div
+                  className="glass-soft flex items-center gap-2 p-3 text-xs muted"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <Loader2 size={14} strokeWidth={1.5} className="spin" />
+                  Analyzing your answers to pinpoint the misconception…
+                </div>
+              )}
+
+              {diagnosis.status === 'error' && (
+                <div className="glass-soft p-3">
+                  <p className="flex items-start gap-2 text-xs" style={{ color: 'var(--weak)' }}>
+                    <AlertTriangle size={14} strokeWidth={1.5} className="mt-[1px] shrink-0" />
+                    <span>{diagnosis.message}</span>
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost mt-2"
+                    onClick={() => {
+                      if (result) void runDiagnosis(result.attemptId)
+                    }}
+                  >
+                    <RefreshCw size={13} strokeWidth={1.5} />
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {diagnosis.status === 'ready' && diagnosis.items.length === 0 && (
+                <div className="glass-soft p-3 text-xs muted">
+                  No misconception patterns to review.
+                </div>
+              )}
+
+              {diagnosis.status === 'ready' &&
+                diagnosis.items.map((item) => {
+                  const ui = followupUi[item.id]
+                  const followup = item.followup
+                  const resolved = item.status === 'resolved'
+                  const showOptions = Boolean(
+                    followup && !followup.answered && (ui?.open || ui?.lastCorrect === false),
+                  )
+                  const mustReadNotes =
+                    Boolean(ui?.suggestNotes) ||
+                    (item.status === 'persisting' &&
+                      Boolean(followup?.answered) &&
+                      (followup?.round ?? 0) >= 2)
+                  return (
+                    <div key={item.id} className="glass-soft p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                          <span className="text-xs font-medium leading-snug">
+                            {item.concept}
+                          </span>
+                          <span className={`mis-chip mis-chip-${item.category}`}>
+                            {CATEGORY_LABELS[item.category]}
+                          </span>
+                          <span className="mis-confidence">
+                            {confidenceLabel(item.confidence)}
+                          </span>
+                        </div>
+                        {!resolved && (
+                          <button
+                            type="button"
+                            className="icon-btn shrink-0"
+                            aria-label={`Dismiss misconception: ${item.concept}`}
+                            title="Dismiss"
+                            onClick={() => void dismissItem(item)}
+                          >
+                            <X size={13} strokeWidth={1.5} />
+                          </button>
+                        )}
+                      </div>
+
+                      <p className="mt-2 text-xs leading-relaxed">{item.diagnosis}</p>
+                      <p className="mt-1 text-[11px] leading-relaxed muted">
+                        {item.explanation}
+                      </p>
+
+                      {(item.sourcePage != null || item.statsNote) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          {item.sourcePage != null && (
+                            <button
+                              type="button"
+                              className="source-chip"
+                              onClick={() =>
+                                void openDocumentPage(
+                                  activeDocument?.storage_path,
+                                  item.sourcePage,
+                                )
+                              }
+                            >
+                              <ChevronRight size={10} strokeWidth={1.5} />
+                              {pageLabel(activeDocument?.name, item.sourcePage)}
+                            </button>
+                          )}
+                          {item.statsNote && (
+                            <span className="tiny muted">
+                              {item.statsNote.strength === 'weak'
+                                ? 'Weak spot'
+                                : item.statsNote.strength === 'moderate'
+                                  ? 'Moderate'
+                                  : 'Strong'}{' '}
+                              on {item.statsNote.topicName ?? 'this topic'} ·{' '}
+                              {item.statsNote.questionsAnswered} answers
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {resolved ? (
+                        <div className="mis-cleared mt-3" role="status">
+                          <CheckCircle2 size={14} strokeWidth={1.75} />
+                          Misconception cleared
+                        </div>
+                      ) : (
+                        <div className="mt-3 flex flex-col gap-2">
+                          {ui?.simpler && (
+                            <p className="mis-simpler text-[11px] leading-relaxed">
+                              {ui.simpler}
+                            </p>
+                          )}
+
+                          {followup && !followup.answered && !showOptions && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost self-start"
+                              onClick={() => openFollowup(item.id)}
+                            >
+                              <Brain size={13} strokeWidth={1.5} />
+                              Check my understanding
+                            </button>
+                          )}
+
+                          {showOptions && followup && (
+                            <div
+                              className="mis-followup"
+                              role="group"
+                              aria-label={`Follow-up check for ${item.concept}`}
+                            >
+                              <p className="text-xs leading-relaxed">{followup.question}</p>
+                              <div className="mt-2 flex flex-col gap-1.5">
+                                {followup.options.map((option, optionIndex) => {
+                                  const value = String(optionIndex)
+                                  const selected = ui?.selected === value
+                                  return (
+                                    <button
+                                      key={`${item.id}-${followup.round}-${optionIndex}`}
+                                      type="button"
+                                      className={`mis-option${selected ? ' is-selected' : ''}`}
+                                      aria-pressed={selected}
+                                      disabled={ui?.submitting}
+                                      onClick={() => selectFollowup(item.id, value)}
+                                    >
+                                      <span className="mis-option-key">{optionIndex + 1}</span>
+                                      <span>{option}</span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary mt-2 self-start"
+                                disabled={ui?.selected == null || Boolean(ui?.submitting)}
+                                onClick={() => void submitFollowup(item)}
+                              >
+                                {ui?.submitting ? (
+                                  <Loader2 size={13} strokeWidth={1.5} className="spin" />
+                                ) : (
+                                  <Check size={13} strokeWidth={1.75} />
+                                )}
+                                Check answer
+                              </button>
+                            </div>
+                          )}
+
+                          {mustReadNotes && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost self-start"
+                              onClick={() =>
+                                item.topicId &&
+                                openPanel('learn', { topicId: item.topicId })
+                              }
+                              disabled={!item.topicId}
+                            >
+                              <BookOpen size={13} strokeWidth={1.5} />
+                              Read the notes for this topic
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
             </div>
           )}
 

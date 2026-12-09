@@ -1,11 +1,11 @@
 import { useMemo } from 'react'
-import { Target } from 'lucide-react'
+import { Brain, Target } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { chipClass, dotColor, percent, strengthLabel, strengthOf } from '../../lib/utils'
 import { PanelShell } from '../../components/PanelShell'
 
 export function GapsPanel() {
-  const { topics, topicStats, closePanel, openPanel } = useApp()
+  const { topics, topicStats, misconceptions, closePanel, openPanel } = useApp()
 
   const rows = useMemo(() => {
     const list = topics.map((topic) => {
@@ -28,7 +28,13 @@ export function GapsPanel() {
         <p className="text-xs muted">Upload and process a document to map your gaps.</p>
       ) : (
         <div className="flex flex-col gap-2">
-          {rows.map(({ topic, stat, strength }) => (
+          {rows.map(({ topic, stat, strength }) => {
+            const gapCount = misconceptions.filter(
+              (item) =>
+                item.topicId === topic.id &&
+                (item.status === 'open' || item.status === 'persisting'),
+            ).length
+            return (
             <div key={topic.id} className="glass-soft p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
@@ -37,6 +43,16 @@ export function GapsPanel() {
                 </div>
                 <span className={chipClass(strength)}>{strengthLabel(strength)}</span>
               </div>
+
+              {gapCount > 0 && (
+                <span
+                  className="mis-gap-chip mt-2"
+                  title={`${gapCount} unresolved misconception${gapCount === 1 ? '' : 's'} from your quizzes`}
+                >
+                  <Brain size={11} strokeWidth={1.75} aria-hidden="true" />
+                  {gapCount} misconception{gapCount === 1 ? '' : 's'} to clear
+                </span>
+              )}
 
               {stat && stat.questions_answered >= 3 ? (
                 <>
@@ -82,7 +98,8 @@ export function GapsPanel() {
                 </div>
               )}
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </PanelShell>

@@ -1,5 +1,13 @@
 import { supabase } from './supabase'
-import type { Quiz, Source, SubmitResult, TopicNote } from './types'
+import type {
+  DiagnoseResult,
+  FollowupResult,
+  Misconception,
+  Quiz,
+  Source,
+  SubmitResult,
+  TopicNote,
+} from './types'
 
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 
@@ -66,6 +74,30 @@ export const api = {
     return request<SubmitResult>(`/api/quizzes/${quizId}/submit`, {
       method: 'POST',
       body: JSON.stringify({ answers }),
+    })
+  },
+
+  diagnoseAttempt(attemptId: string) {
+    return request<DiagnoseResult>(`/api/attempts/${attemptId}/diagnose`, {
+      method: 'POST',
+    })
+  },
+
+  answerMisconception(id: string, answer: string) {
+    return request<FollowupResult>(`/api/misconceptions/${id}/followup`, {
+      method: 'POST',
+      body: JSON.stringify({ answer }),
+    })
+  },
+
+  listMisconceptions(topicId?: string) {
+    const query = topicId ? `?topicId=${encodeURIComponent(topicId)}` : ''
+    return request<{ misconceptions: Misconception[] }>(`/api/misconceptions${query}`)
+  },
+
+  dismissMisconception(id: string) {
+    return request<{ ok: true }>(`/api/misconceptions/${id}/dismiss`, {
+      method: 'POST',
     })
   },
 

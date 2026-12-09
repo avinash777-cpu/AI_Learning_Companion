@@ -15,6 +15,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import type {
   DashboardData,
   DocumentRow,
+  Misconception,
   Roadmap,
   StudyDay,
   Topic,
@@ -39,6 +40,7 @@ interface AppContextValue {
   activeDocument: DocumentRow | null
   topics: Topic[]
   topicStats: TopicStat[]
+  misconceptions: Misconception[]
   roadmap: Roadmap | null
   dashboard: DashboardData | null
   dashboardLoading: boolean
@@ -59,6 +61,8 @@ interface AppContextValue {
   refreshRoadmap: (docId?: string | null) => Promise<void>
   refreshDashboard: (force?: boolean) => Promise<void>
   refreshAll: () => Promise<void>
+  refreshMisconceptions: () => Promise<void>
+  dismissMisconception: (id: string) => Promise<void>
   deleteDocument: (id: string) => Promise<void>
 }
 
@@ -99,6 +103,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [activeDocId, setActiveDocId] = useState<string | null>(null)
   const [topics, setTopics] = useState<Topic[]>([])
   const [topicStats, setTopicStats] = useState<TopicStat[]>([])
+  const [misconceptions, setMisconceptions] = useState<Misconception[]>([])
   const [roadmap, setRoadmap] = useState<Roadmap | null>(null)
   const [dashboard, setDashboard] = useState<DashboardData | null>(null)
   const [dashboardLoading, setDashboardLoading] = useState(false)
@@ -254,6 +259,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     )
   }, [userId, addToast])
 
+  const refreshMisconceptions = useCallback(async () => {
+    if (!userId) {
+      setMisconceptions([])
+      return
+    }
+    try {
+      const { misconceptions: rows } = await api.listMisconceptions()
+      setMisconceptions(rows)
+    } catch (error) {
+      console.error('[misconceptions]', error)
+    }
+  }, [userId])
+
+  const dismissMisconception = useCallback(
+    async (id: string) => {
+      try {
+        await api.dismissMisconception(id)
+        setMisconceptions((current) => current.filter((item) => item.id !== id))
+        addToast('success', 'Misconception dismissed.')
+      } catch (error) {
+        addToast('error', (error as Error).message)
+        throw error
+      }
+    },
+    [addToast],
+  )
+
   const refreshRoadmap = useCallback(
     async (docId?: string | null) => {
       if (!userId) return
@@ -376,6 +408,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         refreshStats(),
         refreshRoadmap(wasActive ? nextActive : activeDocId),
         refreshDashboard(true),
+        refreshMisconceptions(),
       ])
 
       addToast('success', `Removed ${name}`)
@@ -390,6 +423,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshStats,
       refreshRoadmap,
       refreshDashboard,
+      refreshMisconceptions,
       addToast,
     ],
   )
@@ -399,6 +433,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setDocuments([])
       setTopics([])
       setTopicStats([])
+      setMisconceptions([])
       setRoadmap(null)
       setDashboard(null)
       setActiveDocId(null)
@@ -409,6 +444,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return
     }
     void refreshAll()
+    void refreshMisconceptions()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId])
 
@@ -477,6 +513,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activeDocument,
       topics,
       topicStats,
+      misconceptions,
       roadmap,
       dashboard,
       dashboardLoading,
@@ -497,6 +534,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshRoadmap,
       refreshDashboard,
       refreshAll,
+      refreshMisconceptions,
+      dismissMisconception,
       deleteDocument,
     }),
     [
@@ -508,6 +547,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activeDocument,
       topics,
       topicStats,
+      misconceptions,
       roadmap,
       dashboard,
       dashboardLoading,
@@ -528,6 +568,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshRoadmap,
       refreshDashboard,
       refreshAll,
+      refreshMisconceptions,
+      dismissMisconception,
       deleteDocument,
     ],
   )

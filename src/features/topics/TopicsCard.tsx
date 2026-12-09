@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight } from 'lucide-react'
+import { AlertCircle, Check, ChevronRight } from 'lucide-react'
 import { GlassPanel } from '../../components/GlassPanel'
 import { useApp } from '../../context/AppContext'
 import { dotColor, strengthLabel, strengthOf } from '../../lib/utils'
 
 export function TopicsCard() {
-  const { topics, topicStats, activeDocument, noteReads, openPanel } = useApp()
+  const { topics, topicStats, misconceptions, activeDocument, noteReads, openPanel } = useApp()
   const scrollRef = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
 
@@ -56,16 +56,29 @@ export function TopicsCard() {
               const stat = topicStats.find((item) => item.topic_id === topic.id)
               const strength = strengthOf(stat)
               const read = Boolean(noteReads[topic.id])
+              const gapCount = misconceptions.filter(
+                (item) =>
+                  item.topicId === topic.id &&
+                  (item.status === 'open' || item.status === 'persisting'),
+              ).length
+              const gapLabel =
+                gapCount > 0
+                  ? `, ${gapCount} misconception${gapCount === 1 ? '' : 's'} to clear`
+                  : ''
               return (
                 <li key={topic.id}>
                   <button
                     type="button"
                     className="topic-row"
                     onClick={() => openPanel('learn', { topicId: topic.id })}
-                    title={`${topic.name} — ${strengthLabel(strength)}${read ? ' · Read' : ''}`}
+                    title={`${topic.name} — ${strengthLabel(strength)}${read ? ' · Read' : ''}${
+                      gapCount > 0
+                        ? ` · ${gapCount} misconception${gapCount === 1 ? '' : 's'} to clear`
+                        : ''
+                    }`}
                     aria-label={`Open study notes for ${topic.name} (${strengthLabel(strength)}${
                       read ? ', read' : ''
-                    })`}
+                    }${gapLabel})`}
                   >
                     <span
                       className="topic-dot"
@@ -80,6 +93,16 @@ export function TopicsCard() {
                         className="topic-read"
                         aria-label="Read"
                       />
+                    )}
+                    {gapCount > 0 && (
+                      <span
+                        className="topic-mis"
+                        title={`${gapCount} misconception${gapCount === 1 ? '' : 's'} to clear`}
+                        aria-hidden="true"
+                      >
+                        <AlertCircle size={12} strokeWidth={1.75} />
+                        <span className="topic-mis-count">{gapCount}</span>
+                      </span>
                     )}
                     <ChevronRight
                       size={14}

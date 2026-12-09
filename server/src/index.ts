@@ -10,6 +10,7 @@ import { HttpError } from './lib/http'
 import { requireAuth } from './middleware/auth'
 import { chatRouter } from './routes/chat'
 import { documentsRouter } from './routes/documents'
+import { attemptsRouter, misconceptionsRouter } from './routes/misconceptions'
 import { quizzesRouter } from './routes/quizzes'
 import { roadmapRouter } from './routes/roadmap'
 import { topicsRouter } from './routes/topics'
@@ -54,6 +55,8 @@ if (process.env.NODE_ENV === 'production') {
 app.use('/api/documents', requireAuth, documentsRouter)
 app.use('/api/chat', requireAuth, chatRouter)
 app.use('/api/quizzes', requireAuth, quizzesRouter)
+app.use('/api/attempts', requireAuth, attemptsRouter)
+app.use('/api/misconceptions', requireAuth, misconceptionsRouter)
 app.use('/api/roadmap', requireAuth, roadmapRouter)
 app.use('/api/topics', requireAuth, topicsRouter)
 
