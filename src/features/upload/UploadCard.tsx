@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
-import { AlertTriangle, Check, FileText, Loader2, Upload, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { AlertTriangle, Check, FileText, Loader2, Trash2, Upload, X } from 'lucide-react'
 import { GlassPanel } from '../../components/GlassPanel'
 import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
@@ -54,12 +55,87 @@ export function UploadCard() {
     refreshDocuments,
     refreshTopics,
     addToast,
+    deleteDocument,
   } = useApp()
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
   const [progress, setProgress] = useState<Record<string, number>>({})
   const [busy, setBusy] = useState(false)
   const [abortController, setAbortController] = useState<AbortController | null>(null)
+  const [confirm, setConfirm] = useState<{
+    doc: DocumentRow
+    top: number
+    left: number
+  } | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const confirmRef = useRef<HTMLDivElement>(null)
+  const confirmRemoveRef = useRef<HTMLButtonElement>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+
+  const closeConfirm = (focusTrigger = true) => {
+    setConfirm(null)
+    if (focusTrigger) triggerRef.current?.focus()
+  }
+
+  useEffect(() => {
+    if (!confirm) return
+    confirmRemoveRef.current?.focus()
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (confirmRef.current?.contains(target)) return
+      if (triggerRef.current?.contains(target)) return
+      setConfirm(null)
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeConfirm()
+      }
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKey)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKey)
+    }
+  }, [confirm])
+
+  useLayoutEffect(() => {
+    if (!confirm) return
+    const onResize = () => setConfirm(null)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [confirm])
+
+  const openConfirm = (doc: DocumentRow, button: HTMLButtonElement) => {
+    const rect = button.getBoundingClientRect()
+    const width = 268
+    const estimatedHeight = 150
+    const left = Math.min(
+      Math.max(12, rect.right - width),
+      window.innerWidth - width - 12,
+    )
+    let top = rect.bottom + 8
+    if (top + estimatedHeight > window.innerHeight - 12) {
+      top = Math.max(12, rect.top - estimatedHeight - 8)
+    }
+    triggerRef.current = button
+    setConfirm({ doc, top, left })
+  }
+
+  const confirmRemove = async () => {
+    if (!confirm || deleting) return
+    setDeleting(true)
+    try {
+      await deleteDocument(confirm.doc.id)
+      setConfirm(null)
+    } catch (error) {
+      addToast('error', (error as Error).message || 'Could not remove this document.')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const updateDoc = async (id: string, patch: Partial<DocumentRow>) => {
     await supabase.from('documents').update(patch).eq('id', id)
@@ -209,44 +285,60 @@ export function UploadCard() {
             const uploadFraction = progress[doc.id]
             return (
               <li key={doc.id}>
-                <button
-                  type="button"
-                  onClick={() => setActiveDoc(doc.id)}
-                  aria-pressed={active}
-                  className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left transition-colors hover:bg-white/10"
+                <div
+                  className="doc-row"
                   style={{
                     background: active ? 'rgba(255,255,255,.09)' : 'transparent',
                     border: `1px solid ${active ? 'rgba(255,255,255,.18)' : 'transparent'}`,
                   }}
-                  title={doc.error ?? doc.name}
                 >
-                  <span className="shrink-0" style={{ color: meta.color }}>
-                    {doc.status === 'processing' || doc.status === 'uploading' ? (
-                      <Loader2 size={15} strokeWidth={1.5} className="spin" />
-                    ) : doc.status === 'ready' ? (
-                      <Check size={15} strokeWidth={1.5} />
-                    ) : doc.status === 'failed' ? (
-                      <AlertTriangle size={15} strokeWidth={1.5} />
-                    ) : (
-                      <FileText size={15} strokeWidth={1.5} />
-                    )}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-xs">{doc.name}</span>
-                    <span className="tiny muted">
-                      {meta.label}
-                      {doc.size_bytes ? ` · ${formatBytes(doc.size_bytes)}` : ''}
+                  <button
+                    type="button"
+                    onClick={() => setActiveDoc(doc.id)}
+                    aria-pressed={active}
+                    className="doc-select"
+                    title={doc.error ?? doc.name}
+                  >
+                    <span className="shrink-0" style={{ color: meta.color }}>
+                      {doc.status === 'processing' || doc.status === 'uploading' ? (
+                        <Loader2 size={15} strokeWidth={1.5} className="spin" />
+                      ) : doc.status === 'ready' ? (
+                        <Check size={15} strokeWidth={1.5} />
+                      ) : doc.status === 'failed' ? (
+                        <AlertTriangle size={15} strokeWidth={1.5} />
+                      ) : (
+                        <FileText size={15} strokeWidth={1.5} />
+                      )}
                     </span>
-                    {uploadFraction !== undefined && (
-                      <span className="progress-track mt-1 block">
-                        <span
-                          className="progress-fill block"
-                          style={{ width: `${Math.round(uploadFraction * 100)}%` }}
-                        />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs">{doc.name}</span>
+                      <span className="tiny muted">
+                        {meta.label}
+                        {doc.size_bytes ? ` · ${formatBytes(doc.size_bytes)}` : ''}
                       </span>
-                    )}
-                  </span>
-                </button>
+                      {uploadFraction !== undefined && (
+                        <span className="progress-track mt-1 block">
+                          <span
+                            className="progress-fill block"
+                            style={{ width: `${Math.round(uploadFraction * 100)}%` }}
+                          />
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="doc-remove"
+                    aria-label={`Remove ${doc.name}`}
+                    title={`Remove ${doc.name}`}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      openConfirm(doc, event.currentTarget)
+                    }}
+                  >
+                    <Trash2 size={14} strokeWidth={1.5} />
+                  </button>
+                </div>
               </li>
             )
           })}
@@ -276,6 +368,44 @@ export function UploadCard() {
           Working on it…
         </p>
       )}
+
+      {confirm &&
+        createPortal(
+          <div
+            ref={confirmRef}
+            className="glass doc-confirm"
+            role="dialog"
+            aria-modal="false"
+            aria-label={`Remove ${confirm.doc.name}`}
+            style={{ top: confirm.top, left: confirm.left, width: 268 }}
+          >
+            <p className="text-xs leading-relaxed">
+              Remove <strong className="doc-confirm-name">{confirm.doc.name}</strong>? This
+              deletes its topics, notes and quiz history for this file.
+            </p>
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => closeConfirm()}
+                disabled={deleting}
+              >
+                Cancel
+              </button>
+              <button
+                ref={confirmRemoveRef}
+                type="button"
+                className="btn btn-sm btn-danger"
+                onClick={() => void confirmRemove()}
+                disabled={deleting}
+              >
+                {deleting ? <Loader2 size={13} strokeWidth={1.5} className="spin" /> : null}
+                Remove
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
     </GlassPanel>
   )
 }

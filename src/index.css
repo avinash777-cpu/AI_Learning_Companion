@@ -487,6 +487,97 @@ html[data-perf='lite'] .top-bar-menu {
   min-height: 48px;
 }
 
+.doc-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  border-radius: 12px;
+  padding: 2px;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.doc-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.doc-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 4px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-remove {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms ease, background 160ms ease, color 160ms ease,
+    border-color 160ms ease;
+}
+
+.doc-row:hover .doc-remove,
+.doc-row:focus-within .doc-remove,
+.doc-remove:focus-visible {
+  opacity: 1;
+}
+
+.doc-remove:hover,
+.doc-remove:focus-visible {
+  background: rgba(239, 123, 123, 0.16);
+  border-color: rgba(239, 123, 123, 0.32);
+  color: var(--weak);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .doc-remove {
+    opacity: 1;
+  }
+}
+
+.doc-confirm {
+  position: fixed;
+  z-index: 85;
+  padding: 14px;
+  border-radius: 18px;
+  --glass-radius: 18px;
+}
+
+.doc-confirm-name {
+  color: var(--text);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.btn-danger {
+  border-color: rgba(239, 123, 123, 0.5);
+  background: linear-gradient(135deg, #f39a9a, #ef7b7b);
+  color: #2a0f12;
+  box-shadow: 0 8px 22px rgba(239, 123, 123, 0.28);
+}
+
+.btn-danger:hover {
+  background: linear-gradient(135deg, #ffb0b0, #ef7b7b);
+}
+
 @media (max-height: 800px) {
   .rail-left {
     gap: 10px;

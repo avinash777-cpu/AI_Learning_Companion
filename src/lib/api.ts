@@ -40,6 +40,15 @@ export const api = {
     })
   },
 
+  deleteDocument(documentId: string) {
+    return request<{
+      ok: true
+      removed: string
+      cleaned: Record<string, number>
+      storageRemoved: boolean
+    }>(`/api/documents/${documentId}`, { method: 'DELETE' })
+  },
+
   generateQuiz(input: {
     documentId: string
     topicId?: string | null

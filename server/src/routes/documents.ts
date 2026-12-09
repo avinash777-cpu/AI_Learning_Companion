@@ -11,6 +11,31 @@ import type { StoredTopic } from '../lib/topics'
 
 export const documentsRouter = Router()
 
+interface ProcessingToken {
+  cancelled: boolean
+}
+
+// Tracks in-flight processing requests so a delete can ask them to stop
+// before they re-create topics or chunks for a document that no longer exists.
+const processingDocs = new Map<string, ProcessingToken>()
+
+function isCancelled(documentId: string): boolean {
+  return processingDocs.get(documentId)?.cancelled === true
+}
+
+function assertNotCancelled(documentId: string): void {
+  if (isCancelled(documentId)) throw new HttpError(409, 'Processing was cancelled.')
+}
+
+async function deleteAndCount(
+  table: string,
+  filter: (query: any) => any,
+): Promise<number> {
+  const { data, error } = await filter(supabaseAdmin.from(table).delete()).select('id')
+  if (error) throw new HttpError(500, error.message)
+  return (data ?? []).length
+}
+
 const processSchema = z.object({
   documentId: z.string().uuid(),
 })
@@ -50,12 +75,16 @@ documentsRouter.post(
     if (documentError) throw new HttpError(500, documentError.message)
     if (!document) throw new HttpError(404, 'Document not found.')
 
+    const token: ProcessingToken = { cancelled: false }
+    processingDocs.set(documentId, token)
+
     await supabaseAdmin
       .from('documents')
       .update({ status: 'processing', error: null, updated_at: new Date().toISOString() })
       .eq('id', documentId)
 
     try {
+      assertNotCancelled(documentId)
       await supabaseAdmin.from('chunks').delete().eq('document_id', documentId)
       await supabaseAdmin.from('topics').delete().eq('document_id', documentId)
 
@@ -132,6 +161,7 @@ documentsRouter.post(
       const topicSpecs = await extractTopics(fullText).catch((error) => {
         stageError('topics', error)
       })
+      assertNotCancelled(documentId)
       const { data: insertedTopics, error: topicError } = await supabaseAdmin
         .from('topics')
         .insert(
@@ -183,10 +213,12 @@ documentsRouter.post(
       }))
 
       for (const batch of chunkArray(chunkRows, 50)) {
+        assertNotCancelled(documentId)
         const { error: chunkError } = await supabaseAdmin.from('chunks').insert(batch)
         if (chunkError) throw new HttpError(500, chunkError.message)
       }
 
+      assertNotCancelled(documentId)
       await supabaseAdmin
         .from('documents')
         .update({
@@ -226,6 +258,192 @@ documentsRouter.post(
 
       if (error instanceof HttpError) throw error
       throw new HttpError(500, userMessage)
+    } finally {
+      if (processingDocs.get(documentId) === token) processingDocs.delete(documentId)
     }
+  }),
+)
+
+documentsRouter.delete(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const documentId = z.string().uuid().parse(req.params.id)
+
+    const { data: document, error: documentError } = await supabaseAdmin
+      .from('documents')
+      .select('id, name, storage_path')
+      .eq('id', documentId)
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (documentError) throw new HttpError(500, documentError.message)
+    if (!document) throw new HttpError(404, 'Document not found.')
+
+    // Ask any in-flight processing run to stop before it re-creates rows.
+    const token = processingDocs.get(documentId)
+    if (token) token.cancelled = true
+
+    const counts: Record<string, number> = {
+      attempt_answers: 0,
+      attempts: 0,
+      questions: 0,
+      quizzes: 0,
+      topic_notes: 0,
+      chunks: 0,
+      topics: 0,
+      topic_stats: 0,
+      chat_messages: 0,
+      roadmaps: 0,
+      roadmap_steps: 0,
+      documents: 0,
+    }
+
+    const { data: topicRows, error: topicError } = await supabaseAdmin
+      .from('topics')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('document_id', documentId)
+    if (topicError) throw new HttpError(500, topicError.message)
+    const topicIds = (topicRows ?? []).map((row) => row.id as string)
+
+    const { data: quizRows, error: quizError } = await supabaseAdmin
+      .from('quizzes')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('document_id', documentId)
+    if (quizError) throw new HttpError(500, quizError.message)
+    const quizIds = (quizRows ?? []).map((row) => row.id as string)
+
+    let questionIds: string[] = []
+    let attemptIds: string[] = []
+    if (quizIds.length > 0) {
+      const { data: questionRows, error: questionError } = await supabaseAdmin
+        .from('questions')
+        .select('id')
+        .eq('user_id', userId)
+        .in('quiz_id', quizIds)
+      if (questionError) throw new HttpError(500, questionError.message)
+      questionIds = (questionRows ?? []).map((row) => row.id as string)
+
+      const { data: attemptRows, error: attemptError } = await supabaseAdmin
+        .from('attempts')
+        .select('id')
+        .eq('user_id', userId)
+        .in('quiz_id', quizIds)
+      if (attemptError) throw new HttpError(500, attemptError.message)
+      attemptIds = (attemptRows ?? []).map((row) => row.id as string)
+    }
+
+    if (attemptIds.length > 0) {
+      counts.attempt_answers = await deleteAndCount('attempt_answers', (query) =>
+        query.eq('user_id', userId).in('attempt_id', attemptIds),
+      )
+    }
+    if (questionIds.length > 0) {
+      counts.attempt_answers += await deleteAndCount('attempt_answers', (query) =>
+        query.eq('user_id', userId).in('question_id', questionIds),
+      )
+    }
+    if (quizIds.length > 0) {
+      counts.attempts = await deleteAndCount('attempts', (query) =>
+        query.eq('user_id', userId).in('quiz_id', quizIds),
+      )
+      counts.questions = await deleteAndCount('questions', (query) =>
+        query.eq('user_id', userId).in('quiz_id', quizIds),
+      )
+      counts.quizzes = await deleteAndCount('quizzes', (query) =>
+        query.eq('user_id', userId).in('id', quizIds),
+      )
+    }
+    if (topicIds.length > 0) {
+      counts.topic_notes += await deleteAndCount('topic_notes', (query) =>
+        query.eq('user_id', userId).in('topic_id', topicIds),
+      )
+      counts.topic_stats = await deleteAndCount('topic_stats', (query) =>
+        query.eq('user_id', userId).in('topic_id', topicIds),
+      )
+    }
+    counts.topic_notes += await deleteAndCount('topic_notes', (query) =>
+      query.eq('user_id', userId).eq('document_id', documentId),
+    )
+    counts.chunks = await deleteAndCount('chunks', (query) =>
+      query.eq('user_id', userId).eq('document_id', documentId),
+    )
+    if (topicIds.length > 0) {
+      counts.topics = await deleteAndCount('topics', (query) =>
+        query.eq('user_id', userId).in('id', topicIds),
+      )
+    }
+    counts.chat_messages = await deleteAndCount('chat_messages', (query) =>
+      query.eq('user_id', userId).eq('document_id', documentId),
+    )
+
+    // Roadmaps store steps as JSON, so filter steps that point at this
+    // document's topics and drop any roadmap that becomes empty.
+    const { data: roadmapRows, error: roadmapError } = await supabaseAdmin
+      .from('roadmaps')
+      .select('id, document_id, steps')
+      .eq('user_id', userId)
+    if (roadmapError) throw new HttpError(500, roadmapError.message)
+
+    const topicIdSet = new Set(topicIds)
+    for (const roadmap of (roadmapRows ?? []) as {
+      id: string
+      document_id: string | null
+      steps: { topicId?: string | null }[] | null
+    }[]) {
+      const steps = Array.isArray(roadmap.steps) ? roadmap.steps : []
+      const remaining = steps.filter(
+        (step) => !step?.topicId || !topicIdSet.has(step.topicId),
+      )
+      const removedSteps = steps.length - remaining.length
+      if (roadmap.document_id === documentId || remaining.length === 0) {
+        const { error } = await supabaseAdmin
+          .from('roadmaps')
+          .delete()
+          .eq('id', roadmap.id)
+          .eq('user_id', userId)
+        if (error) throw new HttpError(500, error.message)
+        counts.roadmaps += 1
+        counts.roadmap_steps += removedSteps
+      } else if (removedSteps > 0) {
+        const { error } = await supabaseAdmin
+          .from('roadmaps')
+          .update({ steps: remaining })
+          .eq('id', roadmap.id)
+          .eq('user_id', userId)
+        if (error) throw new HttpError(500, error.message)
+        counts.roadmap_steps += removedSteps
+      }
+    }
+
+    const { error: deleteError } = await supabaseAdmin
+      .from('documents')
+      .delete()
+      .eq('id', documentId)
+      .eq('user_id', userId)
+    if (deleteError) throw new HttpError(500, deleteError.message)
+    counts.documents = 1
+
+    let storageRemoved = false
+    try {
+      const { error: storageError } = await supabaseAdmin.storage
+        .from('documents')
+        .remove([document.storage_path])
+      if (storageError) {
+        console.error('[documents] storage cleanup failed:', storageError.message)
+      } else {
+        storageRemoved = true
+      }
+    } catch (storageError) {
+      console.error('[documents] storage cleanup failed:', storageError)
+    }
+
+    res.json({
+      ok: true,
+      removed: document.name,
+      cleaned: counts,
+      storageRemoved,
+    })
   }),
 )

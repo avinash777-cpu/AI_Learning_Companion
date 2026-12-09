@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { ToastViewport } from '../components/Toasts'
+import { api } from '../lib/api'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import type {
   DashboardData,
@@ -55,9 +56,10 @@ interface AppContextValue {
   refreshTopics: (docId?: string | null) => Promise<void>
   refreshNotesMeta: (docId?: string | null) => Promise<void>
   refreshStats: () => Promise<void>
-  refreshRoadmap: () => Promise<void>
-  refreshDashboard: () => Promise<void>
+  refreshRoadmap: (docId?: string | null) => Promise<void>
+  refreshDashboard: (force?: boolean) => Promise<void>
   refreshAll: () => Promise<void>
+  deleteDocument: (id: string) => Promise<void>
 }
 
 const AppContext = createContext<AppContextValue | null>(null)
@@ -252,24 +254,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
     )
   }, [userId, addToast])
 
-  const refreshRoadmap = useCallback(async () => {
-    if (!userId) return
-    let query = supabase.from('roadmaps').select('*').eq('user_id', userId)
-    if (activeDocId) query = query.eq('document_id', activeDocId)
-    const { data, error } = await query.order('created_at', { ascending: false }).limit(1)
-    if (error) {
-      addToast('error', error.message)
-      return
-    }
-    setRoadmap(((data?.[0] as Roadmap | undefined) ?? null))
-  }, [userId, activeDocId, addToast])
+  const refreshRoadmap = useCallback(
+    async (docId?: string | null) => {
+      if (!userId) return
+      const target = docId === undefined ? activeDocId : docId
+      if (!target) {
+        setRoadmap(null)
+        return
+      }
+      const { data, error } = await supabase
+        .from('roadmaps')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('document_id', target)
+        .order('created_at', { ascending: false })
+        .limit(1)
+      if (error) {
+        addToast('error', error.message)
+        return
+      }
+      setRoadmap(((data?.[0] as Roadmap | undefined) ?? null))
+    },
+    [userId, activeDocId, addToast],
+  )
 
-  const refreshDashboard = useCallback(async () => {
-    if (!userId) return
-    const cached =
-      dashboardCache?.userId === userId && Date.now() - dashboardCache.at < 30_000
-        ? dashboardCache.data
-        : null
+  const refreshDashboard = useCallback(
+    async (force = false) => {
+      if (!userId) return
+      const cached =
+        !force && dashboardCache?.userId === userId && Date.now() - dashboardCache.at < 30_000
+          ? dashboardCache.data
+          : null
     if (cached) setDashboard(cached)
     setDashboardLoading(!cached)
     try {
@@ -333,6 +348,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const target = activeDocId ?? rows.find((row) => row.status === 'ready')?.id ?? rows[0]?.id ?? null
     await Promise.all([refreshTopics(target), refreshRoadmap(), statsPromise, refreshNotesMeta(target)])
   }, [refreshDocuments, refreshTopics, refreshStats, refreshRoadmap, refreshNotesMeta, activeDocId])
+
+  const deleteDocument = useCallback(
+    async (id: string) => {
+      if (!userId) throw new Error('Please sign in first.')
+      const target = documents.find((doc) => doc.id === id) ?? null
+      const name = target?.name ?? 'document'
+      const wasActive = activeDocId === id
+
+      await api.deleteDocument(id)
+
+      const remaining = documents.filter((doc) => doc.id !== id)
+      setDocuments(remaining)
+
+      let nextActive = activeDocId
+      if (wasActive) {
+        nextActive = remaining.find((doc) => doc.status === 'ready')?.id ?? null
+        setActiveDocId(nextActive)
+        if (panel === 'ask' || panel === 'quiz' || panel === 'learn') setPanel(null)
+        setQuizTopicId(null)
+        setLearnTopicId(null)
+      }
+
+      await Promise.all([
+        refreshTopics(wasActive ? nextActive : activeDocId),
+        refreshNotesMeta(wasActive ? nextActive : activeDocId),
+        refreshStats(),
+        refreshRoadmap(wasActive ? nextActive : activeDocId),
+        refreshDashboard(true),
+      ])
+
+      addToast('success', `Removed ${name}`)
+    },
+    [
+      userId,
+      documents,
+      activeDocId,
+      panel,
+      refreshTopics,
+      refreshNotesMeta,
+      refreshStats,
+      refreshRoadmap,
+      refreshDashboard,
+      addToast,
+    ],
+  )
 
   useEffect(() => {
     if (!userId) {
@@ -437,6 +497,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshRoadmap,
       refreshDashboard,
       refreshAll,
+      deleteDocument,
     }),
     [
       session,
@@ -467,6 +528,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshRoadmap,
       refreshDashboard,
       refreshAll,
+      deleteDocument,
     ],
   )
 
