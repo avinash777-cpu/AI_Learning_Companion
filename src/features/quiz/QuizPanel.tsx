@@ -132,7 +132,7 @@ export function QuizPanel() {
           retryQuestionIds,
           count: retryQuestionIds ? Math.min(retryQuestionIds.length, 15) : count,
           difficulty,
-          level: retryQuestionIds || topicId ? level : null,
+          ...(level != null ? { level } : {}),
         })
         if (generated.questions.length === 0) {
           addToast('error', 'No valid questions were generated. Try again.')

@@ -31,21 +31,24 @@ interface DbQuestion {
   difficulty: number | null
 }
 
-const generateSchema = z.object({
+export const generateSchema = z.object({
   documentId: z.string().uuid(),
   topicId: z.string().uuid().nullable().optional(),
   retryQuestionIds: z.array(z.string().uuid()).min(1).max(15).optional(),
   count: z.number().int().min(1).max(15).default(5),
   difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
-  level: z.number().int().min(1).max(3).optional(),
+  // null/undefined means "auto": let the engine pick the topic's level.
+  level: z.number().int().min(1).max(3).nullish(),
 })
 
 quizzesRouter.post(
   '/generate',
   asyncHandler(async (req, res) => {
     const userId = requireUserId(req)
-    const { documentId, topicId, retryQuestionIds, count, difficulty, level } =
+    const { documentId, topicId, retryQuestionIds, count, difficulty, level: rawLevel } =
       generateSchema.parse(req.body)
+    // null/undefined ("Auto") normalizes to undefined so the engine picks the topic level.
+    const level = rawLevel == null ? undefined : rawLevel
 
     const { data: document, error: documentError } = await supabaseAdmin
       .from('documents')

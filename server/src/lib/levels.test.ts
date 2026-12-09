@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { evaluateLevel, windowedStats } from './levels'
+import { generateSchema } from '../routes/quizzes'
 import type { HistoryAnswer, Level, LevelState } from './levels'
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
@@ -153,4 +154,19 @@ test('answers at another level count at half weight', () => {
   )
   assert.ok(Math.abs(stats.weightedAccuracy - 2 / 3) < 0.001)
   assert.equal(stats.countAtLevel, 1)
+})
+
+test('quiz generate schema accepts null level as auto', () => {
+  const parsed = generateSchema.parse({ documentId: '00000000-0000-0000-0000-000000000000', level: null })
+  assert.equal(parsed.level, null)
+})
+
+test('quiz generate schema accepts omitted level as auto', () => {
+  const parsed = generateSchema.parse({ documentId: '00000000-0000-0000-0000-000000000000' })
+  assert.equal(parsed.level, undefined)
+})
+
+test('quiz generate schema accepts an explicit numeric level', () => {
+  const parsed = generateSchema.parse({ documentId: '00000000-0000-0000-0000-000000000000', level: 3 })
+  assert.equal(parsed.level, 3)
 })
