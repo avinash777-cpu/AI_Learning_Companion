@@ -84,6 +84,7 @@ export interface TopicNotesContent {
   examples: string[]
   common_mistakes: string[]
   quick_recap: string[]
+  simple?: TopicNotesContent | null
 }
 
 export interface TopicNote {
@@ -108,6 +109,10 @@ export interface ChatMessage {
 
 export type QuestionType = 'mcq' | 'short'
 
+export type DifficultyLevel = 1 | 2 | 3
+export type LevelChange = 'up' | 'down' | 'none'
+export type LevelTrend = 'up' | 'down' | 'steady'
+
 export interface QuizQuestion {
   id: string
   question: string
@@ -115,6 +120,61 @@ export interface QuizQuestion {
   options?: string[] | null
   topicId?: string | null
   sourcePage?: number | null
+  difficulty?: DifficultyLevel | null
+}
+
+export interface TopicLevel {
+  topicId: string
+  topicName: string
+  documentId: string
+  level: DifficultyLevel
+  label: string
+  trend: LevelTrend
+  lastChange: LevelChange
+  reason: string
+  answersNeeded: number
+  answersSinceChange: number
+  accuracy: number
+  statAccuracy: number | null
+  answered: number
+  currentLevelAnswerCount: number
+  hasOpenMisconception: boolean
+  openMisconceptions: { id: string; concept: string }[]
+  read: boolean
+  updatedAt: string
+}
+
+export interface LevelUpdate {
+  topicId: string
+  topic: string
+  previousLevel: DifficultyLevel
+  level: DifficultyLevel
+  label: string
+  change: LevelChange
+  reason: string
+  answersNeeded: number
+  answersSinceChange: number
+}
+
+export type RecommendationType =
+  | 'review_notes_simple'
+  | 'clear_misconception'
+  | 'quiz_foundation'
+  | 'quiz_core'
+  | 'quiz_challenge'
+  | 'move_on'
+
+export interface Recommendation {
+  type: RecommendationType
+  topicId: string
+  topic: string
+  reason: string
+  target: {
+    panel: 'learn' | 'quiz' | 'gaps'
+    topicId: string
+    level?: DifficultyLevel
+    misconceptionId?: string
+  }
 }
 
 export interface Quiz {
@@ -142,6 +202,7 @@ export interface SubmitResult {
   attemptId: string
   score: number
   results: AttemptResult[]
+  levels?: LevelUpdate[]
 }
 
 export type Strength = 'strong' | 'moderate' | 'weak' | 'unassessed'

@@ -1,9 +1,10 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { HttpError, asyncHandler, requireUserId } from '../lib/http'
-import { generateNotes, sourcePagesOf } from '../lib/notes-gen'
+import { generateNotes, notesSchema, sourcePagesOf } from '../lib/notes-gen'
 import type { NotesChunk, NotesContent } from '../lib/notes-gen'
 import { supabaseAdmin } from '../lib/supabase'
+import { computeLevelSnapshots } from '../lib/levels-data'
 
 export const topicsRouter = Router()
 
@@ -45,6 +46,20 @@ function serializeNote(row: NoteRow) {
     read_at: row.read_at,
     created_at: row.created_at,
   }
+}
+
+function simpleVariant(content: unknown): NotesContent | null {
+  if (!content || typeof content !== 'object') return null
+  const candidate = (content as { simple?: unknown }).simple
+  if (!candidate || typeof candidate !== 'object') return null
+  const parsed = notesSchema.safeParse(candidate)
+  return parsed.success ? parsed.data : null
+}
+
+function normalVariant(content: unknown): NotesContent {
+  const { simple: _simple, ...rest } = (content ?? {}) as Record<string, unknown>
+  const parsed = notesSchema.safeParse(rest)
+  return parsed.success ? parsed.data : (rest as NotesContent)
 }
 
 async function loadTopic(userId: string, topicId: string): Promise<TopicRow> {
@@ -103,6 +118,19 @@ async function findNote(userId: string, topicId: string): Promise<NoteRow | null
 }
 
 topicsRouter.get(
+  '/levels',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const documentId =
+      typeof req.query.documentId === 'string'
+        ? z.string().uuid().parse(req.query.documentId)
+        : null
+    const levels = await computeLevelSnapshots(userId, documentId)
+    res.json({ levels })
+  }),
+)
+
+topicsRouter.get(
   '/:topicId/notes',
   asyncHandler(async (req, res) => {
     const userId = requireUserId(req)
@@ -111,6 +139,13 @@ topicsRouter.get(
 
     const note = await findNote(userId, topicId)
     if (!note) throw new HttpError(404, 'No notes for this topic yet.')
+
+    if (req.query.style === 'simple') {
+      const variant = simpleVariant(note.content)
+      if (!variant) throw new HttpError(404, 'No simple notes for this topic yet.')
+      res.json({ notes: { ...serializeNote(note), content: variant } })
+      return
+    }
 
     res.json({ notes: serializeNote(note) })
   }),
@@ -122,15 +157,20 @@ topicsRouter.post(
     const userId = requireUserId(req)
     const topicId = z.string().uuid().parse(req.params.topicId)
     const refresh = req.query.refresh === '1'
+    const simple = req.query.style === 'simple'
 
     const topic = await loadTopic(userId, topicId)
+    const cached = await findNote(userId, topicId)
 
-    if (!refresh) {
-      const cached = await findNote(userId, topicId)
-      if (cached) {
-        res.json({ notes: serializeNote(cached), cached: true })
+    if (simple) {
+      const variant = cached ? simpleVariant(cached.content) : null
+      if (variant && !refresh) {
+        res.json({ notes: { ...serializeNote(cached as NoteRow), content: variant }, cached: true })
         return
       }
+    } else if (cached && !refresh) {
+      res.json({ notes: serializeNote(cached), cached: true })
+      return
     }
 
     const document = await loadDocument(userId, topic.document_id)
@@ -143,13 +183,23 @@ topicsRouter.post(
       throw new HttpError(422, 'No content is available for this topic yet.')
     }
 
-    const content = await generateNotes({
+    const generated = await generateNotes({
       topicName: topic.name,
       documentName: document.name,
       chunks,
+      simple,
     })
 
-    const sourcePages = sourcePagesOf(content, chunks)
+    let content: NotesContent
+    if (simple) {
+      const base = cached ? normalVariant(cached.content) : generated
+      content = { ...base, simple: generated } as NotesContent
+    } else {
+      const existingSimple = cached ? simpleVariant(cached.content) : null
+      content = (existingSimple ? { ...generated, simple: existingSimple } : generated) as NotesContent
+    }
+
+    const sourcePages = sourcePagesOf(generated, chunks)
 
     const { data: saved, error: saveError } = await supabaseAdmin
       .from('topic_notes')
@@ -169,7 +219,12 @@ topicsRouter.post(
       throw new HttpError(500, saveError?.message ?? 'Could not save notes.')
     }
 
-    res.json({ notes: serializeNote(saved as NoteRow), cached: false })
+    res.json({
+      notes: simple
+        ? { ...serializeNote(saved as NoteRow), content: generated }
+        : serializeNote(saved as NoteRow),
+      cached: false,
+    })
   }),
 )
 

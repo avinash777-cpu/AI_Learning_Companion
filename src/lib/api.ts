@@ -1,11 +1,14 @@
 import { supabase } from './supabase'
 import type {
   DiagnoseResult,
+  DifficultyLevel,
   FollowupResult,
   Misconception,
   Quiz,
+  Recommendation,
   Source,
   SubmitResult,
+  TopicLevel,
   TopicNote,
 } from './types'
 
@@ -63,6 +66,7 @@ export const api = {
     retryQuestionIds?: string[]
     count: number
     difficulty: 'easy' | 'medium' | 'hard'
+    level?: DifficultyLevel | null
   }) {
     return request<Quiz>('/api/quizzes/generate', {
       method: 'POST',
@@ -112,11 +116,25 @@ export const api = {
     return request<{ notes: TopicNote }>(`/api/topics/${topicId}/notes`)
   },
 
-  generateTopicNotes(topicId: string, refresh = false) {
+  generateTopicNotes(topicId: string, refresh = false, simple = false) {
+    const params = new URLSearchParams()
+    if (refresh) params.set('refresh', '1')
+    if (simple) params.set('style', 'simple')
+    const query = params.toString()
     return request<{ notes: TopicNote; cached: boolean }>(
-      `/api/topics/${topicId}/notes${refresh ? '?refresh=1' : ''}`,
+      `/api/topics/${topicId}/notes${query ? `?${query}` : ''}`,
       { method: 'POST' },
     )
+  },
+
+  getTopicLevels(documentId?: string | null) {
+    const query = documentId ? `?documentId=${encodeURIComponent(documentId)}` : ''
+    return request<{ levels: TopicLevel[] }>(`/api/topics/levels${query}`)
+  },
+
+  getRecommendations(documentId?: string | null) {
+    const query = documentId ? `?documentId=${encodeURIComponent(documentId)}` : ''
+    return request<{ recommendations: Recommendation[] }>(`/api/recommendations${query}`)
   },
 
   markTopicNotesRead(topicId: string) {

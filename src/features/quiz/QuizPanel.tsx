@@ -14,10 +14,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import { LevelBadge, LEVEL_LABELS } from '../../components/LevelBadge'
 import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
 import { openDocumentPage } from '../../lib/document'
-import type { Misconception, Quiz, SubmitResult } from '../../lib/types'
+import type { DifficultyLevel, Misconception, Quiz, SubmitResult } from '../../lib/types'
 import { pageLabel } from '../../lib/types'
 import { percent } from '../../lib/utils'
 import { PanelShell } from '../../components/PanelShell'
@@ -53,6 +54,7 @@ function confidenceLabel(confidence: Misconception['confidence']): string {
 
 const COUNTS = [3, 5, 8, 10]
 const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard']
+const LEVELS: DifficultyLevel[] = [1, 2, 3]
 
 function verdictFor(score: number): string {
   if (score >= 0.9) return 'Excellent — you have this down.'
@@ -77,7 +79,9 @@ export function QuizPanel() {
     activeDocId,
     activeDocument,
     topics,
+    topicLevels,
     quizTopicId,
+    quizLevel,
     closePanel,
     addToast,
     openPanel,
@@ -85,6 +89,8 @@ export function QuizPanel() {
     refreshTopics,
     refreshDashboard,
     refreshRoadmap,
+    refreshLevels,
+    refreshRecommendations,
     refreshMisconceptions,
     dismissMisconception,
   } = useApp()
@@ -93,6 +99,7 @@ export function QuizPanel() {
   const [topicId, setTopicId] = useState<string | null>(quizTopicId)
   const [count, setCount] = useState(5)
   const [difficulty, setDifficulty] = useState<Difficulty>('medium')
+  const [level, setLevel] = useState<DifficultyLevel | null>(quizLevel)
   const [quiz, setQuiz] = useState<Quiz | null>(null)
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -102,6 +109,14 @@ export function QuizPanel() {
   const diagnosisRun = useRef(0)
   const [diagnosis, setDiagnosis] = useState<DiagnosisState>({ status: 'idle' })
   const [followupUi, setFollowupUi] = useState<Record<string, FollowupUiState>>({})
+
+  useEffect(() => {
+    setLevel(quizLevel)
+  }, [quizLevel])
+
+  const selectedLevel = topicId
+    ? topicLevels.find((item) => item.topicId === topicId) ?? null
+    : null
 
   const generate = useCallback(
     async (topicOverride?: string | null, retryQuestionIds?: string[]) => {
@@ -117,6 +132,7 @@ export function QuizPanel() {
           retryQuestionIds,
           count: retryQuestionIds ? Math.min(retryQuestionIds.length, 15) : count,
           difficulty,
+          level: retryQuestionIds || topicId ? level : null,
         })
         if (generated.questions.length === 0) {
           addToast('error', 'No valid questions were generated. Try again.')
@@ -136,7 +152,7 @@ export function QuizPanel() {
         setBusy(false)
       }
     },
-    [activeDocId, topicId, count, difficulty, addToast],
+    [activeDocId, topicId, count, difficulty, level, addToast],
   )
 
   useEffect(() => {
@@ -282,6 +298,8 @@ export function QuizPanel() {
         refreshTopics(activeDocId),
         refreshDashboard(),
         refreshRoadmap(),
+        refreshLevels(activeDocId),
+        refreshRecommendations(activeDocId),
       ])
     } catch (error) {
       addToast('error', (error as Error).message)
@@ -294,6 +312,8 @@ export function QuizPanel() {
     refreshTopics,
     refreshDashboard,
     refreshRoadmap,
+    refreshLevels,
+    refreshRecommendations,
     activeDocId,
     addToast,
     runDiagnosis,
@@ -343,6 +363,7 @@ export function QuizPanel() {
     setResult(null)
     setAnswers({})
     setIndex(0)
+    setLevel(quizLevel)
     setDiagnosis({ status: 'idle' })
     setFollowupUi({})
   }
@@ -410,7 +431,10 @@ export function QuizPanel() {
               id="quiz-topic"
               className="field"
               value={topicId ?? ''}
-              onChange={(event) => setTopicId(event.target.value || null)}
+              onChange={(event) => {
+                setTopicId(event.target.value || null)
+                setLevel(null)
+              }}
             >
               <option value="">All topics</option>
               {topics.map((topic) => (
@@ -454,6 +478,43 @@ export function QuizPanel() {
               ))}
             </div>
           </div>
+
+          {topicId && (
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="label">Practice level</span>
+                {selectedLevel && (
+                  <span className="tiny muted">
+                    Current: {LEVEL_LABELS[selectedLevel.level]}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${level === null ? 'btn-primary' : ''}`}
+                  onClick={() => setLevel(null)}
+                  aria-pressed={level === null}
+                >
+                  Auto
+                </button>
+                {LEVELS.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`btn btn-sm ${level === value ? 'btn-primary' : ''}`}
+                    onClick={() => setLevel(value)}
+                    aria-pressed={level === value}
+                  >
+                    {LEVEL_LABELS[value]}
+                  </button>
+                ))}
+              </div>
+              <p className="tiny muted mt-1">
+                Auto mixes in review questions at your current level.
+              </p>
+            </div>
+          )}
 
           <button
             type="button"
@@ -613,6 +674,47 @@ export function QuizPanel() {
             </div>
             <p className="mt-2 text-xs leading-relaxed muted">{verdictFor(result.score)}</p>
           </div>
+
+          {result.levels && result.levels.length > 0 && (
+            <div className="glass-soft p-3">
+              <p className="tiny uppercase tracking-wide muted">Your level</p>
+              <div className="mt-2 flex flex-col gap-3">
+                {result.levels.map((update) => (
+                  <div key={update.topicId}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium">{update.topic}</span>
+                      <LevelBadge
+                        level={update.level}
+                        showLabel
+                        trend={
+                          update.change === 'up'
+                            ? 'up'
+                            : update.change === 'down'
+                              ? 'down'
+                              : 'steady'
+                        }
+                      />
+                      {update.change !== 'none' && (
+                        <span className={`level-change level-change-${update.change}`}>
+                          {update.change === 'up' ? 'Leveled up' : 'Leveled down'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed muted">{update.reason}</p>
+                    <p className="tiny muted mt-1">
+                      {update.change !== 'none'
+                        ? 'Cooldown started — your next answers build the next window.'
+                        : update.answersNeeded > 0
+                          ? `Next change after ${update.answersNeeded} more answer${
+                              update.answersNeeded === 1 ? '' : 's'
+                            }.`
+                          : 'Your next answers decide the level.'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {topicBreakdown.length > 0 && result.results.some((item) => item.topicId) && (
             <div className="glass-soft p-3">

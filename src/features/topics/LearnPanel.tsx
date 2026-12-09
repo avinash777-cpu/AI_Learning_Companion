@@ -8,7 +8,9 @@ import {
   ChevronRight,
   Loader2,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react'
+import { LevelBadge } from '../../components/LevelBadge'
 import { PanelShell } from '../../components/PanelShell'
 import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
@@ -38,6 +40,7 @@ export function LearnPanel() {
     activeDocument,
     learnTopicId,
     topics,
+    topicLevels,
     openPanel,
     closePanel,
     addToast,
@@ -46,21 +49,23 @@ export function LearnPanel() {
 
   const topic = topics.find((item) => item.id === learnTopicId) ?? null
   const topicId = topic?.id ?? null
+  const topicLevel = topicLevels.find((item) => item.topicId === topicId) ?? null
 
   const [note, setNote] = useState<TopicNote | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [simple, setSimple] = useState(false)
   const [marking, setMarking] = useState(false)
   const runId = useRef(0)
 
   const load = useCallback(
-    async (refresh: boolean) => {
+    async (refresh: boolean, useSimple: boolean) => {
       if (!topicId) return
       const id = ++runId.current
       setLoading(true)
       setError(null)
       try {
-        const { notes } = await api.generateTopicNotes(topicId, refresh)
+        const { notes } = await api.generateTopicNotes(topicId, refresh, useSimple)
         if (id === runId.current) setNote(notes)
       } catch (err) {
         if (id === runId.current) {
@@ -76,11 +81,19 @@ export function LearnPanel() {
   useEffect(() => {
     setNote(null)
     setError(null)
-    void load(false)
+    setSimple(false)
+    void load(false, false)
     return () => {
       runId.current += 1
     }
   }, [load])
+
+  const toggleSimple = useCallback(() => {
+    const next = !simple
+    setSimple(next)
+    setNote(null)
+    void load(false, next)
+  }, [simple, load])
 
   const markRead = useCallback(async () => {
     if (!topicId || note?.read_at) return
@@ -133,14 +146,41 @@ export function LearnPanel() {
             <AlertTriangle size={14} strokeWidth={1.5} className="mt-[1px] shrink-0" />
             {error}
           </p>
-          <button type="button" className="btn btn-primary" onClick={() => void load(false)}>
+          <button type="button" className="btn btn-primary" onClick={() => void load(false, simple)}>
             <RefreshCw size={14} strokeWidth={1.5} />
             Retry
           </button>
         </div>
       ) : content ? (
         <div className="flex flex-col gap-5">
-          <p className="learn-ai-note">AI-generated from your document</p>
+          <div className="learn-meta">
+            <p className="learn-ai-note">AI-generated from your document</p>
+            {topicLevel && (
+              <span className="learn-level">
+                <LevelBadge level={topicLevel.level} trend={topicLevel.trend} showLabel />
+                {topicLevel.level === 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={toggleSimple}
+                    disabled={loading}
+                    aria-pressed={simple}
+                  >
+                    {loading ? (
+                      <Loader2 size={13} strokeWidth={1.5} className="spin" />
+                    ) : (
+                      <Sparkles size={13} strokeWidth={1.5} />
+                    )}
+                    {simple ? 'Show standard notes' : 'Explain simpler'}
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+
+          {simple && (
+            <p className="learn-simple-badge">Simplified explanation · Foundation level</p>
+          )}
 
           <section className="learn-block">
             <h3 className="learn-heading">Overview</h3>
@@ -234,7 +274,7 @@ export function LearnPanel() {
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => void load(true)}
+                onClick={() => void load(true, simple)}
                 disabled={loading || marking}
               >
                 {loading ? (

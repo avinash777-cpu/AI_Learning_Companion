@@ -1,12 +1,37 @@
-import { Check, Map, Sparkles } from 'lucide-react'
+import { ArrowRight, Check, Map, Sparkles } from 'lucide-react'
 import { GlassPanel } from '../../components/GlassPanel'
 import { useApp } from '../../context/AppContext'
+import type { Recommendation, RecommendationType } from '../../lib/types'
 import { supabase } from '../../lib/supabase'
 
+const RECOMMENDATION_LABELS: Record<RecommendationType, string> = {
+  review_notes_simple: 'Simplify',
+  clear_misconception: 'Clear gap',
+  quiz_foundation: 'Foundation quiz',
+  quiz_core: 'Core quiz',
+  quiz_challenge: 'Challenge quiz',
+  move_on: 'Ready to move on',
+}
+
 export function RoadmapCard() {
-  const { roadmap, refreshRoadmap, addToast, openPanel } = useApp()
+  const { roadmap, recommendations, refreshRoadmap, addToast, openPanel } = useApp()
 
   const steps = (roadmap?.steps ?? []).filter((step) => !step.done).slice(0, 3)
+
+  const openRecommendation = (recommendation: Recommendation) => {
+    if (recommendation.target.panel === 'learn') {
+      openPanel('learn', { topicId: recommendation.target.topicId })
+      return
+    }
+    if (recommendation.target.panel === 'quiz') {
+      openPanel('quiz', {
+        topicId: recommendation.target.topicId,
+        level: recommendation.target.level,
+      })
+      return
+    }
+    openPanel('gaps')
+  }
 
   const toggle = async (stepId: string) => {
     if (!roadmap) return
@@ -30,6 +55,35 @@ export function RoadmapCard() {
         <h2 className="panel-title">Next steps</h2>
         <Map size={15} strokeWidth={1.5} className="muted" />
       </div>
+
+      {recommendations.length > 0 && (
+        <div className="mt-3">
+          <p className="tiny uppercase tracking-wide muted">From your progress</p>
+          <ul className="rec-list mt-2">
+            {recommendations.slice(0, 3).map((recommendation, index) => (
+              <li key={`${recommendation.type}-${recommendation.topicId}-${index}`}>
+                <button
+                  type="button"
+                  className="rec-item"
+                  onClick={() => openRecommendation(recommendation)}
+                >
+                  <span className="rec-type">{RECOMMENDATION_LABELS[recommendation.type]}</span>
+                  <span className="rec-body">
+                    <span className="rec-topic">{recommendation.topic}</span>
+                    <span className="rec-reason">{recommendation.reason}</span>
+                  </span>
+                  <ArrowRight
+                    size={13}
+                    strokeWidth={1.5}
+                    className="rec-arrow"
+                    aria-hidden="true"
+                  />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {steps.length === 0 ? (
         <div className="mt-3">

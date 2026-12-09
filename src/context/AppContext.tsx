@@ -14,11 +14,14 @@ import { api } from '../lib/api'
 import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import type {
   DashboardData,
+  DifficultyLevel,
   DocumentRow,
   Misconception,
+  Recommendation,
   Roadmap,
   StudyDay,
   Topic,
+  TopicLevel,
   TopicStat,
 } from '../lib/types'
 
@@ -40,15 +43,21 @@ interface AppContextValue {
   activeDocument: DocumentRow | null
   topics: Topic[]
   topicStats: TopicStat[]
+  topicLevels: TopicLevel[]
+  recommendations: Recommendation[]
   misconceptions: Misconception[]
   roadmap: Roadmap | null
   dashboard: DashboardData | null
   dashboardLoading: boolean
   panel: PanelKey
   quizTopicId: string | null
+  quizLevel: DifficultyLevel | null
   learnTopicId: string | null
   noteReads: Record<string, string | null>
-  openPanel: (panel: Exclude<PanelKey, null>, options?: { topicId?: string }) => void
+  openPanel: (
+    panel: Exclude<PanelKey, null>,
+    options?: { topicId?: string; level?: DifficultyLevel },
+  ) => void
   closePanel: () => void
   setActiveDoc: (id: string) => void
   signOut: () => Promise<void>
@@ -61,6 +70,8 @@ interface AppContextValue {
   refreshRoadmap: (docId?: string | null) => Promise<void>
   refreshDashboard: (force?: boolean) => Promise<void>
   refreshAll: () => Promise<void>
+  refreshLevels: (docId?: string | null) => Promise<void>
+  refreshRecommendations: (docId?: string | null) => Promise<void>
   refreshMisconceptions: () => Promise<void>
   dismissMisconception: (id: string) => Promise<void>
   deleteDocument: (id: string) => Promise<void>
@@ -103,12 +114,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [activeDocId, setActiveDocId] = useState<string | null>(null)
   const [topics, setTopics] = useState<Topic[]>([])
   const [topicStats, setTopicStats] = useState<TopicStat[]>([])
+  const [topicLevels, setTopicLevels] = useState<TopicLevel[]>([])
+  const [recommendations, setRecommendations] = useState<Recommendation[]>([])
   const [misconceptions, setMisconceptions] = useState<Misconception[]>([])
   const [roadmap, setRoadmap] = useState<Roadmap | null>(null)
   const [dashboard, setDashboard] = useState<DashboardData | null>(null)
   const [dashboardLoading, setDashboardLoading] = useState(false)
   const [panel, setPanel] = useState<PanelKey>(null)
   const [quizTopicId, setQuizTopicId] = useState<string | null>(null)
+  const [quizLevel, setQuizLevel] = useState<DifficultyLevel | null>(null)
   const [learnTopicId, setLearnTopicId] = useState<string | null>(null)
   const [noteReads, setNoteReads] = useState<Record<string, string | null>>({})
   const [toasts, setToasts] = useState<ToastItem[]>([])
@@ -259,6 +273,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
     )
   }, [userId, addToast])
 
+  const refreshLevels = useCallback(
+    async (docId?: string | null) => {
+      if (!userId) {
+        setTopicLevels([])
+        return
+      }
+      const target = docId === undefined ? activeDocId : docId
+      try {
+        const { levels } = await api.getTopicLevels(target)
+        setTopicLevels(levels)
+      } catch (error) {
+        console.error('[levels]', error)
+      }
+    },
+    [userId, activeDocId],
+  )
+
+  const refreshRecommendations = useCallback(
+    async (docId?: string | null) => {
+      if (!userId) {
+        setRecommendations([])
+        return
+      }
+      const target = docId === undefined ? activeDocId : docId
+      try {
+        const { recommendations: items } = await api.getRecommendations(target)
+        setRecommendations(items)
+      } catch (error) {
+        console.error('[recommendations]', error)
+      }
+    },
+    [userId, activeDocId],
+  )
+
   const refreshMisconceptions = useCallback(async () => {
     if (!userId) {
       setMisconceptions([])
@@ -378,8 +426,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const statsPromise = refreshStats()
     const rows = await refreshDocuments()
     const target = activeDocId ?? rows.find((row) => row.status === 'ready')?.id ?? rows[0]?.id ?? null
-    await Promise.all([refreshTopics(target), refreshRoadmap(), statsPromise, refreshNotesMeta(target)])
-  }, [refreshDocuments, refreshTopics, refreshStats, refreshRoadmap, refreshNotesMeta, activeDocId])
+    await Promise.all([
+      refreshTopics(target),
+      refreshRoadmap(),
+      statsPromise,
+      refreshNotesMeta(target),
+      refreshLevels(target),
+      refreshRecommendations(target),
+    ])
+  }, [
+    refreshDocuments,
+    refreshTopics,
+    refreshStats,
+    refreshRoadmap,
+    refreshNotesMeta,
+    refreshLevels,
+    refreshRecommendations,
+    activeDocId,
+  ])
 
   const deleteDocument = useCallback(
     async (id: string) => {
@@ -407,6 +471,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         refreshNotesMeta(wasActive ? nextActive : activeDocId),
         refreshStats(),
         refreshRoadmap(wasActive ? nextActive : activeDocId),
+        refreshLevels(wasActive ? nextActive : activeDocId),
+        refreshRecommendations(wasActive ? nextActive : activeDocId),
         refreshDashboard(true),
         refreshMisconceptions(),
       ])
@@ -422,6 +488,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshNotesMeta,
       refreshStats,
       refreshRoadmap,
+      refreshLevels,
+      refreshRecommendations,
       refreshDashboard,
       refreshMisconceptions,
       addToast,
@@ -433,12 +501,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setDocuments([])
       setTopics([])
       setTopicStats([])
+      setTopicLevels([])
+      setRecommendations([])
       setMisconceptions([])
       setRoadmap(null)
       setDashboard(null)
       setActiveDocId(null)
       setPanel(null)
       setQuizTopicId(null)
+      setQuizLevel(null)
       setLearnTopicId(null)
       setNoteReads({})
       return
@@ -453,6 +524,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void refreshTopics(activeDocId)
     void refreshRoadmap()
     void refreshNotesMeta(activeDocId)
+    void refreshLevels(activeDocId)
+    void refreshRecommendations(activeDocId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeDocId, userId])
 
@@ -472,15 +545,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [documents, userId, refreshDocuments, refreshTopics, activeDocId])
 
   const openPanel = useCallback(
-    (nextPanel: Exclude<PanelKey, null>, options?: { topicId?: string }) => {
+    (
+      nextPanel: Exclude<PanelKey, null>,
+      options?: { topicId?: string; level?: DifficultyLevel },
+    ) => {
       if (nextPanel === 'quiz') {
         setQuizTopicId(options?.topicId ?? null)
+        setQuizLevel(options?.level ?? null)
         setLearnTopicId(null)
       } else if (nextPanel === 'learn') {
         setLearnTopicId(options?.topicId ?? null)
         setQuizTopicId(null)
+        setQuizLevel(null)
       } else {
         setQuizTopicId(null)
+        setQuizLevel(null)
         setLearnTopicId(null)
       }
       setPanel(nextPanel)
@@ -513,12 +592,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activeDocument,
       topics,
       topicStats,
+      topicLevels,
+      recommendations,
       misconceptions,
       roadmap,
       dashboard,
       dashboardLoading,
       panel,
       quizTopicId,
+      quizLevel,
       learnTopicId,
       noteReads,
       openPanel,
@@ -534,6 +616,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshRoadmap,
       refreshDashboard,
       refreshAll,
+      refreshLevels,
+      refreshRecommendations,
       refreshMisconceptions,
       dismissMisconception,
       deleteDocument,
@@ -547,12 +631,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activeDocument,
       topics,
       topicStats,
+      topicLevels,
+      recommendations,
       misconceptions,
       roadmap,
       dashboard,
       dashboardLoading,
       panel,
       quizTopicId,
+      quizLevel,
       learnTopicId,
       noteReads,
       openPanel,
@@ -568,6 +655,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshRoadmap,
       refreshDashboard,
       refreshAll,
+      refreshLevels,
+      refreshRecommendations,
       refreshMisconceptions,
       dismissMisconception,
       deleteDocument,

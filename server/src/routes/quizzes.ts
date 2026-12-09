@@ -6,6 +6,13 @@ import { generateQuestions } from '../lib/quiz-gen'
 import type { QuizChunk, QuizTopic } from '../lib/quiz-gen'
 import { gradeShortAnswer, recomputeTopicStats } from '../lib/grading'
 import { resolveMcqSelection } from '../lib/mcq'
+import { evaluateLevel, levelLabel, toLevel } from '../lib/levels'
+import type { Level } from '../lib/levels'
+import {
+  getTopicLevelState,
+  loadUserAnswerHistory,
+  saveTopicLevel,
+} from '../lib/levels-data'
 
 export const quizzesRouter = Router()
 
@@ -21,6 +28,7 @@ interface DbQuestion {
   reference_answer: string | null
   explanation: string | null
   source_page: number | null
+  difficulty: number | null
 }
 
 const generateSchema = z.object({
@@ -29,13 +37,15 @@ const generateSchema = z.object({
   retryQuestionIds: z.array(z.string().uuid()).min(1).max(15).optional(),
   count: z.number().int().min(1).max(15).default(5),
   difficulty: z.enum(['easy', 'medium', 'hard']).default('medium'),
+  level: z.number().int().min(1).max(3).optional(),
 })
 
 quizzesRouter.post(
   '/generate',
   asyncHandler(async (req, res) => {
     const userId = requireUserId(req)
-    const { documentId, topicId, retryQuestionIds, count, difficulty } = generateSchema.parse(req.body)
+    const { documentId, topicId, retryQuestionIds, count, difficulty, level } =
+      generateSchema.parse(req.body)
 
     const { data: document, error: documentError } = await supabaseAdmin
       .from('documents')
@@ -144,17 +154,33 @@ quizzesRouter.post(
       throw new HttpError(422, 'No content is available for this quiz yet.')
     }
 
-    const generated = await generateQuestions(
-      chunks,
-      topics,
-      count,
-      difficulty,
-      topicId ?? retryTopicIds[0] ?? null,
-      retryQuestions.map((question) => question.question),
-    )
+    const singleTopicId = topicId ?? (retryTopicIds.length === 1 ? retryTopicIds[0] : null)
+    const topicLevels = new Map<string, Level>()
+    if (topics.length > 0) {
+      const { data: levelRows } = await supabaseAdmin
+        .from('topic_levels')
+        .select('topic_id, level')
+        .eq('user_id', userId)
+        .in(
+          'topic_id',
+          topics.map((topic) => topic.id),
+        )
+      for (const row of (levelRows ?? []) as { topic_id: string; level: number }[]) {
+        const parsed = toLevel(row.level)
+        if (parsed) topicLevels.set(row.topic_id, parsed)
+      }
+    }
 
-    const quizTopicId =
-      topicId ?? (retryTopicIds.length === 1 ? retryTopicIds[0] : null)
+    const generated = await generateQuestions(chunks, topics, count, {
+      difficulty,
+      preferredTopicId: topicId ?? retryTopicIds[0] ?? null,
+      focusQuestions: retryQuestions.map((question) => question.question),
+      overrideLevel: toLevel(level),
+      topicLevels,
+      singleTopicId,
+    })
+
+    const quizTopicId = singleTopicId
     const { data: quiz, error: quizError } = await supabaseAdmin
       .from('quizzes')
       .insert({
@@ -182,6 +208,7 @@ quizzesRouter.post(
           reference_answer: question.referenceAnswer,
           explanation: question.explanation,
           source_page: question.sourcePage,
+          difficulty: question.level,
         })),
       )
       .select('*')
@@ -198,6 +225,7 @@ quizzesRouter.post(
         options: question.options,
         topicId: question.topic_id,
         sourcePage: question.source_page,
+        difficulty: toLevel(question.difficulty),
       })),
     })
   }),
@@ -319,6 +347,82 @@ quizzesRouter.post(
       }
     }
 
+    const levelUpdates: {
+      topicId: string
+      topic: string
+      previousLevel: Level
+      level: Level
+      label: string
+      change: 'up' | 'down' | 'none'
+      reason: string
+      answersNeeded: number
+      answersSinceChange: number
+    }[] = []
+
+    if (topicIds.length > 0) {
+      try {
+        const [history, topicNameResult, misResult] = await Promise.all([
+          loadUserAnswerHistory(userId),
+          supabaseAdmin
+            .from('topics')
+            .select('id, name')
+            .eq('user_id', userId)
+            .in('id', topicIds),
+          supabaseAdmin
+            .from('misconceptions')
+            .select('topic_id')
+            .eq('user_id', userId)
+            .in('topic_id', topicIds)
+            .in('status', ['open', 'persisting']),
+        ])
+        const topicNames = new Map<string, string>(
+          ((topicNameResult.data ?? []) as { id: string; name: string }[]).map((topic) => [
+            topic.id,
+            topic.name,
+          ]),
+        )
+        const openTopics = new Set(
+          ((misResult.data ?? []) as { topic_id: string | null }[])
+            .map((row) => row.topic_id)
+            .filter((id): id is string => Boolean(id)),
+        )
+
+        for (const topicId of topicIds) {
+          const state = await getTopicLevelState(userId, topicId)
+          const newAnswerCount = results.filter(
+            (result) => result.question.topic_id === topicId && result.answer.trim().length > 0,
+          ).length
+          const decision = evaluateLevel({
+            state,
+            history: history.get(topicId) ?? [],
+            newAnswerCount,
+            hasOpenMisconception: openTopics.has(topicId),
+            now: Date.now(),
+          })
+          await saveTopicLevel(userId, topicId, {
+            level: decision.level,
+            answersSinceChange: decision.answersSinceChange,
+            lastChange: decision.change,
+            reason: decision.reason,
+            changed: decision.change !== 'none',
+          })
+          levelUpdates.push({
+            topicId,
+            topic: topicNames.get(topicId) ?? 'Topic',
+            previousLevel: decision.previousLevel,
+            level: decision.level,
+            label: levelLabel(decision.level),
+            change: decision.change,
+            reason: decision.reason,
+            answersNeeded: decision.recommendation.answersNeeded,
+            answersSinceChange: decision.answersSinceChange,
+          })
+        }
+      } catch (error) {
+        console.error('[levels] failed to update levels:', error)
+      }
+    }
+
     try {
       await supabaseAdmin.rpc('bump_study_activity', {
         p_user: userId,
@@ -347,6 +451,7 @@ quizzesRouter.post(
         options: result.question.options,
         correctIndex: result.question.correct_index,
       })),
+      levels: levelUpdates,
     })
   }),
 )

@@ -10,10 +10,20 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { Flame, LayoutDashboard } from 'lucide-react'
+import { ArrowRight, Flame, LayoutDashboard } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
+import type { Recommendation, RecommendationType } from '../../lib/types'
 import { percent, shortDate, strengthOf } from '../../lib/utils'
 import { PanelShell } from '../../components/PanelShell'
+
+const RECOMMENDATION_LABELS: Record<RecommendationType, string> = {
+  review_notes_simple: 'Simplify',
+  clear_misconception: 'Clear gap',
+  quiz_foundation: 'Foundation quiz',
+  quiz_core: 'Core quiz',
+  quiz_challenge: 'Challenge quiz',
+  move_on: 'Ready to move on',
+}
 
 const tooltipStyle = {
   background: 'rgba(15,26,46,.94)',
@@ -40,7 +50,30 @@ function heatColor(events: number): string {
 }
 
 export function DashboardPanel() {
-  const { dashboard, dashboardLoading, refreshDashboard, userId, closePanel } = useApp()
+  const {
+    dashboard,
+    dashboardLoading,
+    refreshDashboard,
+    recommendations,
+    openPanel,
+    userId,
+    closePanel,
+  } = useApp()
+
+  const openRecommendation = (recommendation: Recommendation) => {
+    if (recommendation.target.panel === 'learn') {
+      openPanel('learn', { topicId: recommendation.target.topicId })
+      return
+    }
+    if (recommendation.target.panel === 'quiz') {
+      openPanel('quiz', {
+        topicId: recommendation.target.topicId,
+        level: recommendation.target.level,
+      })
+      return
+    }
+    openPanel('gaps')
+  }
 
   useEffect(() => {
     if (userId) void refreshDashboard()
@@ -112,6 +145,37 @@ export function DashboardPanel() {
               </p>
             </div>
           </div>
+
+          {recommendations.length > 0 && (
+            <div className="glass-soft p-3">
+              <p className="tiny uppercase tracking-wide muted">Recommended next</p>
+              <ul className="rec-list mt-2">
+                {recommendations.map((recommendation, index) => (
+                  <li key={`${recommendation.type}-${recommendation.topicId}-${index}`}>
+                    <button
+                      type="button"
+                      className="rec-item"
+                      onClick={() => openRecommendation(recommendation)}
+                    >
+                      <span className="rec-type">
+                        {RECOMMENDATION_LABELS[recommendation.type]}
+                      </span>
+                      <span className="rec-body">
+                        <span className="rec-topic">{recommendation.topic}</span>
+                        <span className="rec-reason">{recommendation.reason}</span>
+                      </span>
+                      <ArrowRight
+                        size={13}
+                        strokeWidth={1.5}
+                        className="rec-arrow"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div>
             <h3 className="mb-2 text-xs font-medium">Score over time</h3>

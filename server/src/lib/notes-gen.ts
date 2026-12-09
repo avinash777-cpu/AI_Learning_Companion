@@ -51,6 +51,7 @@ export async function generateNotes(input: {
   topicName: string
   documentName: string
   chunks: NotesChunk[]
+  simple?: boolean
 }): Promise<NotesContent> {
   const isPresentation = input.documentName.toLowerCase().endsWith('.pptx')
   const context = buildContext(input.chunks, isPresentation)
@@ -59,8 +60,19 @@ export async function generateNotes(input: {
     throw new HttpError(422, 'No content is available for this topic yet.')
   }
 
+  const simpleRules = input.simple
+    ? [
+        '- Write for a learner who needs the basics. Use short sentences.',
+        '- Explain an analogy in every section body to make the idea concrete.',
+        '- Do not use jargon unless you define it in the same sentence.',
+        '- Keep it even simpler than normal notes, but stay grounded in the source text only.',
+      ]
+    : []
+
   const prompt = [
-    'You are an expert study assistant writing concise study notes for one topic.',
+    input.simple
+      ? 'You are an expert study assistant writing very simple study notes for one topic.'
+      : 'You are an expert study assistant writing concise study notes for one topic.',
     `Topic: ${input.topicName}`,
     `Document: ${input.documentName}`,
     '',
@@ -68,6 +80,7 @@ export async function generateNotes(input: {
     '- Use ONLY the provided source text. Do not invent facts, examples, or definitions.',
     '- If the text does not cover something, leave that list empty instead of guessing.',
     '- Keep every section short and student-friendly (2-4 sentences max).',
+    ...simpleRules,
     isPresentation
       ? '- This document is a presentation, so sources are slides: cite "Slide N".'
       : '- This document is a PDF, so sources are pages: cite "p. N".',

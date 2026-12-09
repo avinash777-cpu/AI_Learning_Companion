@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check, ChevronRight } from 'lucide-react'
 import { GlassPanel } from '../../components/GlassPanel'
+import { LevelBadge, LEVEL_LABELS } from '../../components/LevelBadge'
 import { useApp } from '../../context/AppContext'
 import { dotColor, strengthLabel, strengthOf } from '../../lib/utils'
 
 export function TopicsCard() {
-  const { topics, topicStats, misconceptions, activeDocument, noteReads, openPanel } = useApp()
+  const {
+    topics,
+    topicStats,
+    topicLevels,
+    misconceptions,
+    activeDocument,
+    noteReads,
+    openPanel,
+  } = useApp()
   const scrollRef = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
 
@@ -55,6 +64,7 @@ export function TopicsCard() {
             {topics.map((topic) => {
               const stat = topicStats.find((item) => item.topic_id === topic.id)
               const strength = strengthOf(stat)
+              const level = topicLevels.find((item) => item.topicId === topic.id)
               const read = Boolean(noteReads[topic.id])
               const gapCount = misconceptions.filter(
                 (item) =>
@@ -71,14 +81,16 @@ export function TopicsCard() {
                     type="button"
                     className="topic-row"
                     onClick={() => openPanel('learn', { topicId: topic.id })}
-                    title={`${topic.name} — ${strengthLabel(strength)}${read ? ' · Read' : ''}${
+                    title={`${topic.name} — ${strengthLabel(strength)}${
+                      level ? ` · ${LEVEL_LABELS[level.level]} level` : ''
+                    }${read ? ' · Read' : ''}${
                       gapCount > 0
                         ? ` · ${gapCount} misconception${gapCount === 1 ? '' : 's'} to clear`
                         : ''
                     }`}
                     aria-label={`Open study notes for ${topic.name} (${strengthLabel(strength)}${
-                      read ? ', read' : ''
-                    }${gapLabel})`}
+                      level ? `, ${LEVEL_LABELS[level.level]} level` : ''
+                    }${read ? ', read' : ''}${gapLabel})`}
                   >
                     <span
                       className="topic-dot"
@@ -86,6 +98,13 @@ export function TopicsCard() {
                       aria-hidden="true"
                     />
                     <span className="topic-name">{topic.name}</span>
+                    {level && (
+                      <LevelBadge
+                        level={level.level}
+                        trend={level.trend}
+                        className="topic-level"
+                      />
+                    )}
                     {read && (
                       <Check
                         size={13}

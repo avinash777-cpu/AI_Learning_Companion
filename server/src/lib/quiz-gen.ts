@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { completeJson } from './llm'
 import { HttpError } from './http'
+import { clampLevel, toLevel } from './levels'
+import type { Level } from './levels'
 
 export interface QuizChunk {
   content: string
@@ -23,6 +25,7 @@ export interface GeneratedQuestion {
   explanation: string
   topicId: string | null
   sourcePage: number | null
+  level: Level
 }
 
 const rawQuestionSchema = z.object({
@@ -34,9 +37,17 @@ const rawQuestionSchema = z.object({
   explanation: z.string().min(1),
   topicId: z.string().optional().nullable(),
   sourcePage: z.number().int().min(1).optional().nullable(),
+  level: z.number().int().min(1).max(3).optional().nullable(),
 })
 
 type RawQuestion = z.infer<typeof rawQuestionSchema>
+
+const LEVEL_DEFINITIONS = [
+  'Level definitions:',
+  '1 = Foundation: recall and definitions, simple wording.',
+  '2 = Core: understanding and application.',
+  '3 = Challenge: comparison, edge cases, multi-step reasoning.',
+]
 
 function buildContext(chunks: QuizChunk[]): string {
   const lines: string[] = []
@@ -63,10 +74,11 @@ const batchSchema = z.object({
 
 function buildPrompt(
   batchSize: number,
-  difficulty: string,
+  plan: (Level | null)[],
   topicList: string,
   context: string,
   focusQuestions: string[],
+  multiTopic: boolean,
 ): string {
   const focus =
     focusQuestions.length > 0
@@ -77,9 +89,18 @@ function buildPrompt(
         ]
       : []
 
+  const planLines = plan.slice(0, batchSize).map((level, index) =>
+    level != null
+      ? `- Question ${index + 1}: level ${level}.`
+      : `- Question ${index + 1}: use the level assigned to its topic.`,
+  )
+
   return [
     `Generate exactly ${batchSize} study questions from the context below.`,
-    `Difficulty: ${difficulty}.`,
+    ...LEVEL_DEFINITIONS,
+    multiTopic
+      ? 'Each question must be written at the level assigned to its topic in the topic list below.'
+      : 'Write each question at the exact level assigned below.',
     'Mix multiple-choice (type "mcq") and short-answer (type "short") questions.',
     'Rules:',
     '- Every question must be answerable from the context only.',
@@ -87,10 +108,16 @@ function buildPrompt(
     '- Short questions must include a concise referenceAnswer.',
     '- Every question needs an explanation and the sourcePage where the answer appears.',
     '- topicId must be one of the topic ids listed below, or null.',
+    '- Every question must include "level" set to 1, 2, or 3.',
+    '- Foundation questions use simple recall and definitions. Core questions test understanding',
+    '  and application. Challenge questions compare ideas, probe edge cases, or need multi-step reasoning.',
+    '',
+    'Question levels for this batch:',
+    ...planLines,
     ...focus,
     'Return ONLY JSON in this shape:',
     '{"questions":[{"question":"...","type":"mcq","options":["a","b","c","d"],"correctIndex":0,',
-    '"referenceAnswer":"...","explanation":"...","topicId":"<uuid or null>","sourcePage":3}]}',
+    '"referenceAnswer":"...","explanation":"...","topicId":"<uuid or null>","sourcePage":3,"level":2}]}',
     '',
     'TOPICS:',
     topicList,
@@ -127,9 +154,14 @@ function normalizeOptions(options: string[] | null | undefined): string[] | null
 function toGeneratedQuestion(
   raw: RawQuestion,
   resolveTopicId: (question: RawQuestion) => string | null,
+  plannedLevel: Level | null,
+  resolveLevel: (question: RawQuestion, topicId: string | null, planned: Level | null) => Level,
 ): GeneratedQuestion | null {
   const referenceAnswer = raw.referenceAnswer.trim()
   if (!referenceAnswer) return null
+
+  const topicId = resolveTopicId(raw)
+  const level = resolveLevel(raw, topicId, plannedLevel)
 
   if (raw.type === 'mcq') {
     const options = normalizeOptions(raw.options)
@@ -151,8 +183,9 @@ function toGeneratedQuestion(
       correctIndex,
       referenceAnswer,
       explanation: raw.explanation.trim(),
-      topicId: resolveTopicId(raw),
+      topicId,
       sourcePage: raw.sourcePage ?? null,
+      level,
     }
   }
 
@@ -163,19 +196,57 @@ function toGeneratedQuestion(
     correctIndex: null,
     referenceAnswer,
     explanation: raw.explanation.trim(),
-    topicId: resolveTopicId(raw),
+    topicId,
     sourcePage: raw.sourcePage ?? null,
+    level,
   }
+}
+
+export interface GenerateQuestionsOptions {
+  difficulty: 'easy' | 'medium' | 'hard'
+  preferredTopicId?: string | null
+  focusQuestions?: string[]
+  overrideLevel?: Level | null
+  topicLevels?: Map<string, Level>
+  singleTopicId?: string | null
+}
+
+function questionLevelPlan(
+  count: number,
+  singleTopicId: string | null,
+  overrideLevel: Level | null,
+  topicLevels: Map<string, Level>,
+): (Level | null)[] {
+  if (overrideLevel != null) {
+    return Array.from({ length: count }, () => overrideLevel)
+  }
+  if (!singleTopicId) {
+    return Array.from({ length: count }, () => null)
+  }
+  const base = topicLevels.get(singleTopicId) ?? 2
+  return Array.from({ length: count }, (_, index) => {
+    if (index % 4 !== 3) return base
+    const direction = Math.floor(index / 4) % 2 === 0 ? 1 : -1
+    let next = base + direction
+    if (next < 1 || next > 3) next = base - direction
+    return clampLevel(next)
+  })
 }
 
 export async function generateQuestions(
   chunks: QuizChunk[],
   topics: QuizTopic[],
   count: number,
-  difficulty: 'easy' | 'medium' | 'hard',
-  preferredTopicId: string | null = null,
-  focusQuestions: string[] = [],
+  options: GenerateQuestionsOptions,
 ): Promise<GeneratedQuestion[]> {
+  const {
+    preferredTopicId = null,
+    focusQuestions = [],
+    overrideLevel = null,
+    topicLevels = new Map<string, Level>(),
+    singleTopicId = null,
+  } = options
+
   const context = buildContext(chunks)
   if (!context.trim()) {
     throw new HttpError(422, 'There is no readable content to build a quiz from.')
@@ -193,7 +264,17 @@ export async function generateQuestions(
   }
   const dominantTopic =
     [...topicCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
-  const topicList = topics.map((topic) => `- ${topic.id}: ${topic.name}`).join('\n') || '(none)'
+  const multiTopic = !singleTopicId && overrideLevel == null
+  const topicList =
+    topics
+      .map((topic) => {
+        const level = topicLevels.get(topic.id) ?? 2
+        const suffix = multiTopic ? ` (level ${level})` : ''
+        return `- ${topic.id}: ${topic.name}${suffix}`
+      })
+      .join('\n') || '(none)'
+
+  const plan = questionLevelPlan(count, singleTopicId, overrideLevel, topicLevels)
 
   const resolveTopicId = (question: RawQuestion): string | null => {
     let topicId =
@@ -211,44 +292,60 @@ export async function generateQuestions(
     return topicId
   }
 
+  const resolveLevel = (
+    question: RawQuestion,
+    topicId: string | null,
+    planned: Level | null,
+  ): Level => {
+    if (singleTopicId || overrideLevel != null) {
+      return planned ?? overrideLevel ?? topicLevels.get(singleTopicId ?? '') ?? 2
+    }
+    if (topicId) {
+      const byTopic = topicLevels.get(topicId)
+      if (byTopic) return byTopic
+    }
+    return toLevel(question.level) ?? 2
+  }
+
   const seen = new Set<string>()
   const collected: GeneratedQuestion[] = []
 
-  const gather = (rawQuestions: RawQuestion[]) => {
-    for (const raw of rawQuestions) {
-      if (collected.length >= count) break
+  const gather = (rawQuestions: RawQuestion[], levels: (Level | null)[]) => {
+    rawQuestions.forEach((raw, index) => {
+      if (collected.length >= count) return
       const key = raw.question.trim().toLowerCase()
-      if (seen.has(key)) continue
+      if (seen.has(key)) return
       seen.add(key)
-      const generated = toGeneratedQuestion(raw, resolveTopicId)
+      const planned = levels[index] ?? levels[levels.length - 1] ?? null
+      const generated = toGeneratedQuestion(raw, resolveTopicId, planned, resolveLevel)
       if (generated) collected.push(generated)
-    }
+    })
   }
 
   const strictSuffix =
     '\n\nIMPORTANT: Return ONLY valid JSON. No markdown fences, no prose, no extra text.'
 
-  // Generate, validate and top up until the requested number of valid
-  // questions is reached. Invalid MCQs (wrong option count, duplicate
-  // options, or an out-of-range correct index) are dropped and retried.
   let attempts = 0
   while (collected.length < count && attempts < 3) {
     attempts += 1
     const batchSize = Math.max(1, Math.min(3, count - collected.length))
-    const prompt = buildPrompt(batchSize, difficulty, topicList, context, focusQuestions)
+    const batchPlan = plan.slice(collected.length, collected.length + batchSize)
+    const prompt = buildPrompt(batchSize, batchPlan, topicList, context, focusQuestions, multiTopic)
     try {
       const [batch1, batch2] = await Promise.all([
         generateBatch(prompt),
         generateBatch(prompt),
       ])
-      gather([...batch1, ...batch2])
+      gather(batch1, batchPlan)
+      gather(batch2, batchPlan)
     } catch {
       try {
         const [batch1, batch2] = await Promise.all([
           generateBatch(prompt + strictSuffix),
           generateBatch(prompt + strictSuffix),
         ])
-        gather([...batch1, ...batch2])
+        gather(batch1, batchPlan)
+        gather(batch2, batchPlan)
       } catch {
         // Try another round until the attempt budget is exhausted.
       }
