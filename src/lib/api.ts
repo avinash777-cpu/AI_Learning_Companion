@@ -260,6 +260,45 @@ export const api = {
     return request<{ newCards: unknown[] }>(`/api/reviews/new${query}`)
   },
 
+  createExamPlan(input: {
+    title: string
+    examDate?: string | null
+    prepHoursPerWeek?: number | null
+    documentIds: string[]
+    topicIds: string[]
+    questionCount: number
+    durationMinutes: number
+    difficulty: 'easy' | 'mixed' | 'hard'
+  }) {
+    return request<{ plan: any; timeline: unknown }>('/api/exams/plan', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+
+  startExam(planId: string) {
+    return request<{ attemptId: string; deadlineAt: string; questionCount: number; questions: any[] }>(`/api/exams/${planId}/start`, { method: 'POST' })
+  },
+
+  saveExamAnswer(attemptId: string, body: { questionRef: string; answer: string; timeSpentSeconds?: number | null }) {
+    return request<{ ok: true; questionRef: string; savedAt: string }>(
+      `/api/exams/attempts/${attemptId}/answer`,
+      { method: 'POST', body: JSON.stringify(body) },
+    )
+  },
+
+  submitExam(attemptId: string) {
+    return request<{ attemptId: string; status: string; score: number; maxScore: number; percentage: number; report: any; results: any[] }>(`/api/exams/attempts/${attemptId}/submit`, { method: 'POST' })
+  },
+
+  getExamAttempt(attemptId: string) {
+    return request<{ attempt: any; questions: any[]; answers: any[]; report: any }>(`/api/exams/attempts/${attemptId}`)
+  },
+
+  listExams() {
+    return request<{ plans: any[]; attempts: any[] }>('/api/exams')
+  },
+
   createReviewQuiz(limit = 5) {
     return request<ReviewQuizOutput>('/api/reviews/quiz', {
       method: 'POST',

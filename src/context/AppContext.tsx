@@ -25,7 +25,7 @@ import type {
   TopicStat,
 } from '../lib/types'
 
-export type PanelKey = 'ask' | 'quiz' | 'gaps' | 'roadmap' | 'dashboard' | 'learn' | 'review' | null
+export type PanelKey = 'ask' | 'quiz' | 'gaps' | 'roadmap' | 'dashboard' | 'learn' | 'review' | 'exam' | null
 
 export interface ToastItem {
   id: string

@@ -357,3 +357,115 @@ export interface ReviewQuizOutput {
   quizId: string
   questions: ReviewQuizItem[]
 }
+
+export type ExamDifficulty = 'easy' | 'mixed' | 'hard'
+
+export interface ExamPlan {
+  id: string
+  user_id: string
+  title: string
+  exam_date: string | null
+  prep_hours_per_week: number | null
+  duration_minutes: number
+  question_count: number
+  difficulty_mix: Record<string, number>
+  topic_ids: string[]
+  document_ids: string[]
+  created_at: string
+}
+
+export interface ExamAttempt {
+  id: string
+  planId: string | null
+  title: string | null
+  status: 'in_progress' | 'submitted' | 'expired'
+  startedAt: string | null
+  deadlineAt: string | null
+  submittedAt: string | null
+  durationSeconds: number | null
+  score: number | null
+  maxScore: number | null
+  percentage: number | null
+}
+
+export interface ExamQuestion {
+  id: string
+  question: string
+  type: 'mcq' | 'short'
+  options: string[] | null
+  topicId: string | null
+  sourcePage: number | null
+  difficulty: number | null
+}
+
+export interface ExamAttemptResult {
+  questionRef: string
+  question: string
+  type: 'mcq' | 'short'
+  topicId: string | null
+  difficulty: number | null
+  answer: string
+  correct: boolean
+  score: number
+  maxScore: number
+  feedback: string
+  approximate: boolean
+  sourceLabel: string
+  timeSpentSeconds: number | null
+}
+
+export interface ExamReport {
+  total: number
+  maxScore: number
+  percentage: number
+  timeUsedSeconds: number
+  timeAllowedSeconds: number
+  timePercentage: number
+  perTopic: { topicId: string; topicName: string; accuracy: number; score: number; maxScore: number; percentage: number }[]
+  perDifficulty: { level: number; accuracy: number; total: number }[]
+  weakSections: { topicId: string; topicName: string; percentage: number }[]
+  reviseList: { topicId: string; topicName: string; percentage: number; suggestedHours: number | null }[]
+  questionReview: {
+    questionRef: string
+    question: string
+    type: 'mcq' | 'short'
+    topicId: string | null
+    difficulty: number | null
+    studentAnswer: string
+    correct: boolean
+    score: number
+    maxScore: number
+    feedback: string
+    approximate: boolean
+    correctAnswer: string
+    explanation: string
+    sourceLabel: string
+    timeSpentSeconds: number | null
+  }[]
+  trend: { previousExams: number; trend: 'up' | 'down' | 'steady'; change: number }
+  openMisconceptions: { topicId: string; topicName: string; count: number }[]
+  overdueReviews: { topicId: string; topicName: string; due: number }[]
+  suggestedHours: number | null
+}
+
+export interface ExamStartOutput {
+  attemptId: string
+  deadlineAt: string
+  questionCount: number
+  questions: ExamQuestion[]
+}
+
+export interface ExamSubmitOutput {
+  attemptId: string
+  status: 'submitted' | 'expired'
+  score: number
+  maxScore: number
+  percentage: number
+  report: ExamReport
+  results: ExamAttemptResult[]
+}
+
+export interface ExamListOutput {
+  plans: ExamPlan[]
+  attempts: ExamAttempt[]
+}

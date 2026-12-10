@@ -87,6 +87,15 @@ export function RoadmapCard() {
             <Clock size={13} strokeWidth={1.5} className="muted" />
             <span className="text-[10px]">Review {reviewCount}</span>
           </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => openPanel('exam')}
+            title="Plan a timed mock exam"
+          >
+            <Sparkles size={13} strokeWidth={1.5} className="muted" />
+            <span className="text-[10px]">Plan your exam</span>
+          </button>
           <Map size={15} strokeWidth={1.5} className="muted" />
         </div>
       </div>

@@ -516,6 +516,61 @@ documentsRouter.delete(
       }
     }
 
+    // Exam plans: remove plans that reference only this document (and their
+    // attempts/answers); strip the document from mixed plans. Also drop topic
+    // ids that belonged to the removed document.
+    const { data: planRows, error: planRowsError } = await supabaseAdmin
+      .from('exam_plans')
+      .select('id, document_ids, topic_ids')
+      .eq('user_id', userId)
+    if (planRowsError) throw new HttpError(500, planRowsError.message)
+
+    for (const plan of (planRows ?? []) as {
+      id: string
+      document_ids: string[] | null
+      topic_ids: string[] | null
+    }[]) {
+      const planDocs = Array.isArray(plan.document_ids) ? plan.document_ids : []
+      const planTopics = Array.isArray(plan.topic_ids) ? plan.topic_ids : []
+      const onlyThisDoc = planDocs.length === 1 && planDocs[0] === documentId
+      const remainingDocs = planDocs.filter((id) => id !== documentId)
+      const remainingTopics = planTopics.filter((id) => !topicIdSet.has(id))
+
+      if (onlyThisDoc) {
+        // Delete answers then attempts then the plan.
+        const { data: attemptRows } = await supabaseAdmin
+          .from('exam_attempts')
+          .select('id')
+          .eq('plan_id', plan.id)
+          .eq('user_id', userId)
+        const attemptIds = (attemptRows ?? []).map((a) => a.id)
+        if (attemptIds.length > 0) {
+          counts.attempt_answers += await deleteAndCount('exam_answers', (query) =>
+            query.eq('user_id', userId).in('attempt_id', attemptIds),
+          )
+          counts.attempts += await deleteAndCount('exam_attempts', (query) =>
+            query.eq('user_id', userId).in('id', attemptIds),
+          )
+        }
+        const { error } = await supabaseAdmin
+          .from('exam_plans')
+          .delete()
+          .eq('id', plan.id)
+          .eq('user_id', userId)
+        if (error) throw new HttpError(500, error.message)
+        counts.exam_plans = (counts.exam_plans ?? 0) + 1
+      } else if (remainingDocs.length !== planDocs.length || remainingTopics.length !== planTopics.length) {
+        const { error } = await supabaseAdmin
+          .from('exam_plans')
+          .update({ document_ids: remainingDocs, topic_ids: remainingTopics })
+          .eq('id', plan.id)
+          .eq('user_id', userId)
+        if (error) throw new HttpError(500, error.message)
+        counts.exam_plans = (counts.exam_plans ?? 0) + 1
+      }
+    }
+    counts.exam_plans = counts.exam_plans ?? 0
+
     const { error: deleteError } = await supabaseAdmin
       .from('documents')
       .delete()

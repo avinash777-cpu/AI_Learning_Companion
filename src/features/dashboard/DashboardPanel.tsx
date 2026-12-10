@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { ArrowRight, Clock, Flame, LayoutDashboard } from 'lucide-react'
+import { ArrowRight, Clock, Flame, LayoutDashboard, Sparkles } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { api } from '../../lib/api'
 import type { Recommendation, RecommendationType, ReviewSummary } from '../../lib/types'
@@ -91,6 +91,37 @@ export function DashboardPanel() {
   const activity = dashboard?.activity ?? []
   const streak = dashboard?.streak ?? 0
   const [summary, setSummary] = useState<ReviewSummary | null>(null)
+  const [exams, setExams] = useState<{ id: string; title: string; status: string; percentage: number | null; startedAt: string | null }[]>([])
+
+  const loadExams = useCallback(async () => {
+    if (!userId) return
+    try {
+      const { attempts } = await api.listExams()
+      setExams(
+        attempts
+          .filter((a) => a.status === 'submitted' || a.status === 'expired')
+          .map((a) => ({
+            id: a.id,
+            title: a.title ?? 'Exam',
+            status: a.status,
+            percentage: a.percentage,
+            startedAt: a.startedAt,
+          }))
+          .sort(
+            (a, b) =>
+              new Date(b.startedAt ?? '').getTime() - new Date(a.startedAt ?? '').getTime(),
+          )
+          .slice(0, 5)
+      )
+    } catch {
+      // Recent exams are a bonus; silence failures.
+    }
+  }, [userId, api])
+
+  useEffect(() => {
+    if (userId) void loadExams()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, loadExams])
 
   const loadSummary = useCallback(async () => {
     if (!userId) return
@@ -379,6 +410,38 @@ export function DashboardPanel() {
               ))}
             </div>
             <p className="tiny muted mt-2">Last 12 weeks</p>
+          </div>
+
+          <div className="glass-soft p-3">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h3 className="mb-0 text-xs font-medium">Exam simulator</h3>
+              <Sparkles size={13} strokeWidth={1.5} className="muted" />
+            </div>
+            {exams.length === 0 ? (
+              <p className="text-xs muted">No exams yet. Plan your first mock exam from Next steps.</p>
+            ) : (
+              <ul className="mt-2 flex flex-col gap-1.5">
+                {exams.map((exam) => (
+                  <li key={exam.id} className="flex items-center gap-2 text-[10px]">
+                    <span className="min-w-0 flex-1 truncate">{exam.title}</span>
+                    <span className="text-[10px] muted">{exam.status}</span>
+                    {exam.percentage != null && (
+                      <span className="text-[10px] font-medium">{percent(exam.percentage)}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-2 text-[10px] muted">
+              Recent attempts · <span className="text-xs">{exams.length} exam{exams.length === 1 ? '' : 's'}</span>
+            </p>
+            <button
+              type="button"
+              className="btn btn-sm w-full mt-2"
+              onClick={() => openPanel('exam')}
+            >
+              Plan your exam
+            </button>
           </div>
         </div>
       )}

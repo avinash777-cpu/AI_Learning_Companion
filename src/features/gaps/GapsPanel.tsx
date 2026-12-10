@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Brain, Target } from 'lucide-react'
+import { Brain, Sparkles, Target } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { chipClass, dotColor, percent, strengthLabel, strengthOf } from '../../lib/utils'
 import { PanelShell } from '../../components/PanelShell'
@@ -100,6 +100,17 @@ export function GapsPanel() {
             </div>
             )
           })}
+          <div className="mt-3 flex flex-col gap-1">
+            <p className="tiny uppercase tracking-wide muted">Exam simulator</p>
+            <button
+              type="button"
+              className="btn btn-sm w-full"
+              onClick={() => openPanel('exam')}
+            >
+              <Sparkles size={13} strokeWidth={1.5} />
+              Plan your exam
+            </button>
+          </div>
         </div>
       )}
     </PanelShell>

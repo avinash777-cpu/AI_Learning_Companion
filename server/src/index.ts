@@ -16,6 +16,7 @@ import { recommendationsRouter } from './routes/recommendations'
 import { reviewsRouter } from './routes/reviews'
 import { roadmapRouter } from './routes/roadmap'
 import { topicsRouter } from './routes/topics'
+import { examsRouter } from './routes/exams'
 
 const app = express()
 
@@ -59,6 +60,7 @@ app.use('/api/chat', requireAuth, chatRouter)
 app.use('/api/quizzes', requireAuth, quizzesRouter)
 app.use('/api/attempts', requireAuth, attemptsRouter)
 app.use('/api/misconceptions', requireAuth, misconceptionsRouter)
+app.use('/api/exams', requireAuth, examsRouter)
 app.use('/api/roadmap', requireAuth, roadmapRouter)
 app.use('/api/topics', requireAuth, topicsRouter)
 app.use('/api/reviews', requireAuth, reviewsRouter)
