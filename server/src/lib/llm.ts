@@ -44,6 +44,22 @@ interface CompletionOptions {
   maxTokens?: number
   responseFormat?: 'json_object'
   timeoutMs?: number
+  // Override the model for this call (e.g. a faster/smaller model).
+  model?: string | null
+  // Use the fast model for this call.
+  preferFast?: boolean
+}
+
+/**
+ * Resolves the effective model: explicit override > LLM_MODEL_STRONG >
+ * LLM_MODEL_FAST > LLM_MODEL.
+ */
+function resolveModel(options: CompletionOptions): string {
+  if (options.model) return options.model
+  if (options.preferFast && env.LLM_MODEL_FAST) return env.LLM_MODEL_FAST
+  if (env.LLM_MODEL_STRONG) return env.LLM_MODEL_STRONG
+  if (env.LLM_MODEL_FAST) return env.LLM_MODEL_FAST
+  return env.LLM_MODEL
 }
 
 export async function complete(
@@ -54,7 +70,7 @@ export async function complete(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const createBody: any = {
-        model: env.LLM_MODEL,
+        model: resolveModel(options),
         messages,
         temperature: options.temperature ?? 0.2,
         max_tokens: options.maxTokens ?? 1800,
@@ -99,7 +115,7 @@ export async function streamCompletion(
 ): Promise<string> {
   try {
     const stream = await llm.chat.completions.create({
-      model: env.LLM_MODEL,
+      model: resolveModel(options),
       messages,
       temperature: options.temperature ?? 0.2,
       max_tokens: options.maxTokens ?? 900,
@@ -146,6 +162,8 @@ function sanitizeForEmbedding(text: string): string {
 
 /**
  * Batched embeddings against an OpenAI-compatible provider.
+ * Batches are processed with concurrency (EMBED_CONCURRENCY) and 429 backoff
+ * so large documents embed faster without hammering the endpoint.
  * NVIDIA NIM requires input_type "passage" for stored chunks and
  * "query" for search queries.
  */
@@ -153,42 +171,71 @@ export async function embed(
   texts: string[],
   inputType: 'passage' | 'query',
 ): Promise<number[][]> {
-  const results: number[][] = []
-  for (const batch of chunkArray(texts, 16)) {
-    const safeBatch = batch.map((text) => sanitizeForEmbedding(text) || ' ')
-    let response: EmbeddingResponse
-    try {
-      response = await (llm.embeddings.create as unknown as (body: {
-        model: string
-        input: string[]
-        input_type: 'passage' | 'query'
-        truncate: 'END'
-        dimensions: number
-        encoding_format: 'float'
-      }) => Promise<EmbeddingResponse>)({
-        model: env.EMBED_MODEL,
-        input: safeBatch,
-        input_type: inputType,
-        truncate: 'END',
-        dimensions: env.EMBED_DIMENSIONS,
-        encoding_format: 'float',
-      })
-    } catch (error) {
-      translateLlmError(error)
-    }
+  const batches = chunkArray(texts, env.EMBED_BATCH)
+  const results: number[][][] = new Array(batches.length)
 
-    const ordered = [...response.data].sort((a, b) => a.index - b.index)
-    for (const item of ordered) {
-      if (item.embedding.length !== env.EMBED_DIMENSIONS) {
-        throw new Error(
-          `Embedding model returned ${item.embedding.length} dimensions, expected ${env.EMBED_DIMENSIONS}.`,
-        )
+  const concurrency = Math.max(1, env.EMBED_CONCURRENCY)
+  let index = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const i = index++
+      if (i >= batches.length) return
+      const batch = batches[i]
+      const safeBatch = batch.map((text) => sanitizeForEmbedding(text) || ' ')
+      let response: EmbeddingResponse | null = null
+      let delayMs = 500
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          response = await (llm.embeddings.create as unknown as (body: {
+            model: string
+            input: string[]
+            input_type: 'passage' | 'query'
+            truncate: 'END'
+            dimensions: number
+            encoding_format: 'float'
+          }) => Promise<EmbeddingResponse>)({
+            model: env.EMBED_MODEL,
+            input: safeBatch,
+            input_type: inputType,
+            truncate: 'END',
+            dimensions: env.EMBED_DIMENSIONS,
+            encoding_format: 'float',
+          })
+          break
+        } catch (error) {
+          const msg = (error as Error)?.message ?? ''
+          if (msg.includes('429') || msg.includes('rate limit')) {
+            await new Promise((r) => setTimeout(r, delayMs))
+            delayMs *= 2
+            continue
+          }
+          translateLlmError(error)
+        }
       }
-      results.push(item.embedding)
+      if (!response) throw new Error('Embedding failed after retries')
+      const ordered = [...response.data].sort((a, b) => a.index - b.index)
+      const embeddings: number[][] = []
+      for (const item of ordered) {
+        if (item.embedding.length !== env.EMBED_DIMENSIONS) {
+          throw new Error(
+            `Embedding model returned ${item.embedding.length} dimensions, expected ${env.EMBED_DIMENSIONS}.`,
+          )
+        }
+        embeddings.push(item.embedding)
+      }
+      results[i] = embeddings
     }
   }
 
-  return results
+  const workers: Promise<void>[] = []
+  for (let w = 0; w < concurrency; w += 1) workers.push(worker())
+  await Promise.all(workers)
+
+  const flat: number[][] = []
+  for (const batchEmbeddings of results) {
+    for (const emb of batchEmbeddings) flat.push(emb)
+  }
+  return flat
 }
 
 /**
@@ -215,8 +262,44 @@ export function extractJson(text: string): unknown {
 }
 
 /**
- * Completes a chat turn and validates the result as JSON against a zod schema,
- * retrying once on failure. Used for JSON tasks (topics, quizzes, roadmap).
+ * Tolerant JSON repair: tries to parse, and on failure strips fences,
+ * trailing commas, and other common model sloppiness before retrying.
+ * Returns null when the content cannot be salvaged.
+ */
+export function repairJson(text: string): unknown {
+  const candidates: string[] = []
+  const cleaned = text
+    .replace(/```json/gi, '```')
+    .replace(/```/g, '')
+    .trim()
+  const start = cleaned.search(/[[{]/)
+  if (start === -1) return null
+  const lastArray = cleaned.lastIndexOf(']')
+  const lastObject = cleaned.lastIndexOf('}')
+  const end = Math.max(lastArray, lastObject)
+  if (end <= start) return null
+  candidates.push(cleaned.slice(start, end + 1))
+
+  // Aggressive pass: remove trailing commas inside objects/arrays.
+  const fixed = cleaned
+    .slice(start, end + 1)
+    .replace(/,\s*([}\]])/g, '$1')
+  candidates.push(fixed)
+
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate)
+    } catch {
+      // try next
+    }
+  }
+  return null
+}
+
+/**
+ * Completes a chat turn and validates the result as JSON against a zod schema.
+ * On invalid JSON it first attempts tolerant repair before retrying the model
+ * once. Used for JSON tasks (topics, quizzes, roadmap).
  */
 export async function completeJson<T extends z.ZodTypeAny>(
   messages: ChatMessage[],
@@ -234,8 +317,18 @@ export async function completeJson<T extends z.ZodTypeAny>(
         maxTokens,
         responseFormat: 'json_object',
         timeoutMs: options.timeoutMs,
+        model: options.model,
+        preferFast: options.preferFast,
       })
-      const data = extractJson(content)
+      let data: unknown
+      try {
+        data = extractJson(content)
+      } catch {
+        data = repairJson(content)
+      }
+      if (data === undefined || data === null) {
+        throw new Error('The model did not return JSON.')
+      }
       const parsed = schema.safeParse(data)
       if (parsed.success) return parsed.data as z.infer<T>
       lastError = parsed.error

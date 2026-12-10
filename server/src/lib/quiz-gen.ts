@@ -30,7 +30,11 @@ export interface GeneratedQuestion {
 
 const rawQuestionSchema = z.object({
   question: z.string().min(5),
-  type: z.enum(['mcq', 'short']),
+  // Accept "short-answer" (some models emit it) and normalize to "short".
+  type: z.preprocess(
+    (val) => (val === 'short-answer' ? 'short' : val),
+    z.enum(['mcq', 'short']),
+  ),
   options: z.array(z.string()).optional().nullable(),
   correctIndex: z.number().int().min(0).optional().nullable(),
   referenceAnswer: z.string().min(1),
@@ -50,6 +54,7 @@ const LEVEL_DEFINITIONS = [
 ]
 
 function buildContext(chunks: QuizChunk[]): string {
+  const MAX_CONTEXT_WORDS = 1500
   const lines: string[] = []
   let total = 0
 
@@ -59,10 +64,10 @@ function buildContext(chunks: QuizChunk[]): string {
         ? `p.${chunk.page_start}-${chunk.page_end}`
         : `p.${chunk.page_start}`
     const line = `[${pageLabel}]${chunk.topic_id ? ` (topic ${chunk.topic_id})` : ''} ${chunk.content}`
-    if (lines.length >= 4 && total + line.length > 14_000) break
+    const words = line.trim().split(/\s+/).filter(Boolean).length
+    if (total > 0 && total + words > MAX_CONTEXT_WORDS) break
     lines.push(line)
-    total += line.length
-    if (lines.length >= 18) break
+    total += words
   }
 
   return lines.join('\n\n')
@@ -127,7 +132,7 @@ function buildPrompt(
   ].join('\n')
 }
 
-async function generateBatch(prompt: string): Promise<RawQuestion[]> {
+async function generateBatch(prompt: string, maxTokens: number): Promise<RawQuestion[]> {
   const data = await completeJson(
     [
       {
@@ -137,7 +142,7 @@ async function generateBatch(prompt: string): Promise<RawQuestion[]> {
       { role: 'user', content: prompt },
     ],
     batchSchema,
-    { temperature: 0.2, maxTokens: 1400, timeoutMs: 90000 },
+    { temperature: 0.2, maxTokens, timeoutMs: 25_000, preferFast: true },
   )
   return data.questions
 }
@@ -325,31 +330,46 @@ export async function generateQuestions(
   const strictSuffix =
     '\n\nIMPORTANT: Return ONLY valid JSON. No markdown fences, no prose, no extra text.'
 
-  let attempts = 0
-  while (collected.length < count && attempts < 3) {
-    attempts += 1
-    const batchSize = Math.max(1, Math.min(3, count - collected.length))
-    const batchPlan = plan.slice(collected.length, collected.length + batchSize)
-    const prompt = buildPrompt(batchSize, batchPlan, topicList, context, focusQuestions, multiTopic)
-    try {
-      const [batch1, batch2] = await Promise.all([
-        generateBatch(prompt),
-        generateBatch(prompt),
-      ])
-      gather(batch1, batchPlan)
-      gather(batch2, batchPlan)
-    } catch {
-      try {
-        const [batch1, batch2] = await Promise.all([
-          generateBatch(prompt + strictSuffix),
-          generateBatch(prompt + strictSuffix),
-        ])
-        gather(batch1, batchPlan)
-        gather(batch2, batchPlan)
-      } catch {
-        // Try another round until the attempt budget is exhausted.
-      }
+  // Split the plan into batches of up to 3 questions and fire every batch in
+  // parallel (one request per batch, all at once) instead of sequentially.
+  const batchSize = 3
+  const batches: { plan: (Level | null)[]; prompt: string }[] = []
+  for (let i = 0; i < plan.length; i += batchSize) {
+    const bp = plan.slice(i, i + batchSize)
+    batches.push({
+      plan: bp,
+      prompt: buildPrompt(bp.length, bp, topicList, context, focusQuestions, multiTopic),
+    })
+  }
+
+  const maxTokensFor = (n: number) => Math.max(400, n * 150 + 200)
+
+  const gatherRound = async (items: typeof batches, strict: boolean) => {
+    const results = await Promise.all(
+      items.map(({ plan: bp, prompt }) =>
+        generateBatch(strict ? prompt + strictSuffix : prompt, maxTokensFor(bp.length)),
+      ),
+    )
+    results.forEach((rawQuestions, bi) => {
+      gather(rawQuestions, items[bi].plan)
+    })
+  }
+
+  await gatherRound(batches, false)
+
+  if (collected.length < count) {
+    // One fast retry round for the questions still missing.
+    const needed = count - collected.length
+    const retryBatches: { plan: (Level | null)[]; prompt: string }[] = []
+    for (let i = 0; i < needed; i += batchSize) {
+      const bp = plan.slice(collected.length + i, collected.length + i + batchSize)
+      if (bp.length === 0) break
+      retryBatches.push({
+        plan: bp,
+        prompt: buildPrompt(bp.length, bp, topicList, context, focusQuestions, multiTopic),
+      })
     }
+    if (retryBatches.length > 0) await gatherRound(retryBatches, true)
   }
 
   if (collected.length > 0) return collected.slice(0, count)

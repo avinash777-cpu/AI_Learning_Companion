@@ -109,6 +109,10 @@ export function QuizPanel() {
   const diagnosisRun = useRef(0)
   const [diagnosis, setDiagnosis] = useState<DiagnosisState>({ status: 'idle' })
   const [followupUi, setFollowupUi] = useState<Record<string, FollowupUiState>>({})
+  const [streamError, setStreamError] = useState<string | null>(null)
+  const [streamDone, setStreamDone] = useState(false)
+  const streamStartTime = useRef<number | null>(null)
+  const streamTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     setLevel(quizLevel)
@@ -124,9 +128,17 @@ export function QuizPanel() {
         addToast('error', 'Upload a document first.')
         return
       }
+      // Cancel any previous stream timeout.
+      if (streamTimeout.current) {
+        clearTimeout(streamTimeout.current)
+        streamTimeout.current = null
+      }
+      setStreamError(null)
+      setStreamDone(false)
+      streamStartTime.current = Date.now()
       setBusy(true)
       try {
-        const generated = await api.generateQuiz({
+        const stream = api.generateQuizStream({
           documentId: activeDocId,
           topicId: retryQuestionIds ? null : (topicOverride ?? topicId),
           retryQuestionIds,
@@ -134,19 +146,62 @@ export function QuizPanel() {
           difficulty,
           ...(level != null ? { level } : {}),
         })
-        if (generated.questions.length === 0) {
+
+        // 30s timeout with a clear message and Retry button.
+        streamTimeout.current = setTimeout(() => {
+          setStreamError('Quiz generation is taking longer than expected. Click Retry to try again.')
+          setBusy(false)
+        }, 30_000)
+
+        let firstQuestion = true
+        let questionCount = 0
+
+        for await (const event of stream) {
+          if (event.type === 'error') {
+            setStreamError(event.message)
+            setBusy(false)
+            if (streamTimeout.current) {
+              clearTimeout(streamTimeout.current)
+              streamTimeout.current = null
+            }
+            return
+          }
+          if (event.type === 'question') {
+            if (firstQuestion) {
+              firstQuestion = false
+              setQuiz({ id: '', questions: [event.question] })
+              setPhase('quiz')
+              setIndex(0)
+              setAnswers({})
+              setResult(null)
+              setDiagnosis({ status: 'idle' })
+              setFollowupUi({})
+            } else {
+              setQuiz((current) => ({
+                id: current?.id ?? '',
+                questions: [...(current?.questions ?? []), event.question],
+              }))
+            }
+            questionCount += 1
+          }
+          if (event.type === 'done') {
+            questionCount = event.questionCount
+            setStreamDone(true)
+            if (streamTimeout.current) {
+              clearTimeout(streamTimeout.current)
+              streamTimeout.current = null
+            }
+            break
+          }
+        }
+
+        if (streamError) return
+        if (questionCount === 0) {
           addToast('error', 'No valid questions were generated. Try again.')
           return
         }
-        diagnosisRun.current += 1
-        setQuiz(generated)
-        setIndex(0)
-        setAnswers({})
-        setResult(null)
-        setDiagnosis({ status: 'idle' })
-        setFollowupUi({})
-        setPhase('quiz')
       } catch (error) {
+        setStreamError((error as Error).message)
         addToast('error', (error as Error).message)
       } finally {
         setBusy(false)
@@ -534,15 +589,43 @@ export function QuizPanel() {
         </div>
       )}
 
-      {phase === 'quiz' && current && quiz && (
+      {phase === 'quiz' && quiz && (
         <div className="flex flex-col gap-4">
+          {streamError && (
+            <div className="glass-soft p-3">
+              <p className="flex items-start gap-2 text-xs" style={{ color: 'var(--weak)' }}>
+                <AlertTriangle size={14} strokeWidth={1.5} className="mt-[1px] shrink-0" />
+                {streamError}
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setStreamError(null)
+                  setStreamDone(false)
+                  void generate()
+                }}
+              >
+                <RefreshCw size={14} strokeWidth={1.5} />
+                Retry
+              </button>
+            </div>
+          )}
+          {!streamDone && (
+            <div className="glass-soft p-3 flex items-center gap-3">
+              <Loader2 size={16} strokeWidth={1.5} className="spin" style={{ color: 'var(--amber)' }} />
+              <span className="text-xs">
+                Generating question {Math.min(quiz.questions.length, count)} of {count}…
+              </span>
+            </div>
+          )}
           <div>
             <div className="mb-2 flex items-center justify-between text-[11px] muted">
               <span>
                 Question {index + 1} of {quiz.questions.length}
               </span>
               <span className="uppercase tracking-wide">
-                {current.type === 'mcq' ? 'Multiple choice' : 'Short answer'}
+                {current?.type === 'mcq' ? 'Multiple choice' : 'Short answer'}
               </span>
             </div>
             <div className="progress-track">
@@ -550,81 +633,87 @@ export function QuizPanel() {
             </div>
           </div>
 
-          <p className="text-sm leading-relaxed">{current.question}</p>
+          {current && (
+            <>
+              <p className="text-sm leading-relaxed">{current.question}</p>
 
-          {current.type === 'mcq' && current.options && (
-            <div className="flex flex-col gap-2">
-              {current.options.map((option, optionIndex) => {
-                const selected = answers[current.id] === String(optionIndex)
-                return (
-                  <button
-                    key={optionIndex}
-                    type="button"
-                    onClick={() =>
-                      setAnswers((currentAnswers) => ({
-                        ...currentAnswers,
-                        [current.id]: String(optionIndex),
-                      }))
-                    }
-                    className="flex items-start gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors"
-                    style={{
-                      border: `1px solid ${selected ? 'var(--amber)' : 'rgba(255,255,255,.16)'}`,
-                      background: selected ? 'rgba(246,181,109,.14)' : 'rgba(255,255,255,.04)',
-                    }}
-                  >
-                    <span
-                      className="mt-[1px] flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px]"
-                      style={{
-                        background: selected ? 'var(--amber)' : 'rgba(255,255,255,.1)',
-                        color: selected ? 'var(--navy-950)' : 'var(--text-dim)',
-                      }}
-                    >
-                      {optionIndex + 1}
-                    </span>
-                    <span>{option}</span>
-                  </button>
-                )
-              })}
+              {current.type === 'mcq' && current.options && (
+                <div className="flex flex-col gap-2">
+                  {current.options.map((option, optionIndex) => {
+                    const selected = answers[current.id] === String(optionIndex)
+                    return (
+                      <button
+                        key={optionIndex}
+                        type="button"
+                        onClick={() =>
+                          setAnswers((currentAnswers) => ({
+                            ...currentAnswers,
+                            [current.id]: String(optionIndex),
+                          }))
+                        }
+                        className="flex items-start gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors"
+                        style={{
+                          border: `1px solid ${selected ? 'var(--amber)' : 'rgba(255,255,255,.16)'}`,
+                          background: selected ? 'rgba(246,181,109,.14)' : 'rgba(255,255,255,.04)',
+                        }}
+                      >
+                        <span
+                          className="mt-[1px] flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px]"
+                          style={{
+                            background: selected ? 'var(--amber)' : 'rgba(255,255,255,.1)',
+                            color: selected ? 'var(--navy-950)' : 'var(--text-dim)',
+                          }}
+                        >
+                          {optionIndex + 1}
+                        </span>
+                        <span>{option}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {current.type === 'short' && (
+                <textarea
+                  className="field resize-none"
+                  style={{ height: 108, paddingTop: 12 }}
+                  placeholder="Type your answer…"
+                  value={answers[current.id] ?? ''}
+                  onChange={(event) =>
+                    setAnswers((currentAnswers) => ({
+                      ...currentAnswers,
+                      [current.id]: event.target.value,
+                    }))
+                  }
+                  aria-label="Your answer"
+                />
+              )}
+            </>
+          )}
+          {current && (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setIndex((value) => Math.max(0, value - 1))}
+                disabled={index === 0}
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={advance}
+                disabled={!answers[current.id]?.trim()}
+              >
+                {index === quiz.questions.length - 1 ? 'Finish' : 'Next'}
+                <ArrowRight size={15} strokeWidth={1.5} />
+              </button>
             </div>
           )}
-
-          {current.type === 'short' && (
-            <textarea
-              className="field resize-none"
-              style={{ height: 108, paddingTop: 12 }}
-              placeholder="Type your answer…"
-              value={answers[current.id] ?? ''}
-              onChange={(event) =>
-                setAnswers((currentAnswers) => ({
-                  ...currentAnswers,
-                  [current.id]: event.target.value,
-                }))
-              }
-              aria-label="Your answer"
-            />
+          {current && (
+            <p className="tiny muted">Keys 1–4 select an option · Enter continues</p>
           )}
-
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => setIndex((value) => Math.max(0, value - 1))}
-              disabled={index === 0}
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={advance}
-              disabled={!answers[current.id]?.trim()}
-            >
-              {index === quiz.questions.length - 1 ? 'Finish' : 'Next'}
-              <ArrowRight size={15} strokeWidth={1.5} />
-            </button>
-          </div>
-
-          <p className="tiny muted">Keys 1–4 select an option · Enter continues</p>
         </div>
       )}
 

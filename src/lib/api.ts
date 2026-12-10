@@ -5,6 +5,7 @@ import type {
   FollowupResult,
   Misconception,
   Quiz,
+  QuizQuestion,
   Recommendation,
   Source,
   SubmitResult,
@@ -72,6 +73,82 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(input),
     })
+  },
+
+  async *generateQuizStream(input: {
+    documentId: string
+    topicId?: string | null
+    retryQuestionIds?: string[]
+    count: number
+    difficulty: 'easy' | 'medium' | 'hard'
+    level?: DifficultyLevel | null
+  }): AsyncGenerator<{ type: 'question'; question: QuizQuestion; index: number } | { type: 'done'; quizId: string; questionCount: number } | { type: 'error'; message: string }, void, unknown> {
+    const { data: session } = await supabase.auth.getSession()
+    const token = session.session?.access_token
+    if (!token) throw new Error('Please sign in first.')
+
+    const body = {
+      documentId: input.documentId,
+      topicId: input.topicId ?? null,
+      retryQuestionIds: input.retryQuestionIds,
+      count: input.count,
+      difficulty: input.difficulty,
+      ...(input.level != null ? { level: input.level } : {}),
+    }
+
+    const response = await fetch(`${BASE}/api/quizzes/generate/stream`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => '')
+      throw new Error(text || `Request failed (${response.status})`)
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const events = buffer.split('\n\n')
+        buffer = events.pop() ?? ''
+        for (const event of events) {
+          const line = event.split('\n').find((l) => l.startsWith('data:'))
+          if (!line) continue
+          const payload = line.slice(5).trim()
+          if (!payload || payload === '[DONE]') continue
+          try {
+            const parsed = JSON.parse(payload) as {
+              type?: string
+              question?: QuizQuestion
+              index?: number
+              quizId?: string
+              questionCount?: number
+              message?: string
+            }
+            if (parsed.type === 'question' && parsed.question) {
+              yield { type: 'question', question: parsed.question, index: parsed.index ?? 0 }
+            } else if (parsed.type === 'done' && parsed.quizId) {
+              yield { type: 'done', quizId: parsed.quizId, questionCount: parsed.questionCount ?? 0 }
+              return
+            } else if (parsed.type === 'error') {
+              yield { type: 'error', message: parsed.message ?? 'Quiz generation failed.' }
+              return
+            }
+          } catch {
+            // Ignore malformed frames.
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock()
+    }
   },
 
   submitQuiz(quizId: string, answers: { questionId: string; answer: string }[]) {

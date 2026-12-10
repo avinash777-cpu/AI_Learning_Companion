@@ -30,7 +30,7 @@ export interface NotesChunk {
   page_end: number | null
 }
 
-const MAX_CONTEXT_WORDS = 6000
+const MAX_CONTEXT_WORDS = 2500
 
 function buildContext(chunks: NotesChunk[], isPresentation: boolean): string {
   const parts: string[] = []
@@ -110,7 +110,7 @@ export async function generateNotes(input: {
         { role: 'user', content: prompt },
       ],
       notesSchema,
-      { temperature: 0.2, maxTokens: 3200, timeoutMs: 90_000 },
+      { temperature: 0.2, maxTokens: 1200, timeoutMs: 45_000, preferFast: true },
     )
   } catch (error) {
     if (error instanceof HttpError) throw error

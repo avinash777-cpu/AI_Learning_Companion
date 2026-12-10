@@ -8,6 +8,8 @@ import { detectDocumentType, extractPptxSlides, isPptxZip } from '../lib/pptx'
 import { supabaseAdmin } from '../lib/supabase'
 import { assignChunks, extractTopics } from '../lib/topics'
 import type { StoredTopic } from '../lib/topics'
+import type { ChunkWithTopic } from '../lib/pregen'
+import { getPrepStatus, stopPrep } from '../lib/pregen'
 
 export const documentsRouter = Router()
 
@@ -229,6 +231,19 @@ documentsRouter.post(
         })
         .eq('id', documentId)
 
+      // Background pre-generation: study notes for each topic so they are
+      // available instantly when the learner opens the Learn panel. Non-blocking
+      // and capped so it never holds up the upload response.
+      const { startPrep } = await import('../lib/pregen')
+      const chunksByTopic = new Map<string, ChunkWithTopic[]>()
+      for (const chunk of chunkRows) {
+        if (!chunk.topic_id) continue
+        const list = chunksByTopic.get(chunk.topic_id) ?? []
+        list.push(chunk)
+        chunksByTopic.set(chunk.topic_id, list)
+      }
+      void startPrep(userId, documentId, topics.map((t) => t.id), chunksByTopic)
+
       res.json({ ok: true, topics: topics.length, chunks: chunks.length })
     } catch (error) {
       // Orphan cleanup: remove any chunks/topics already created for this document
@@ -264,6 +279,23 @@ documentsRouter.post(
   }),
 )
 
+documentsRouter.get(
+  '/:id/prep-status',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const documentId = z.string().uuid().parse(req.params.id)
+    const { data: document, error: documentError } = await supabaseAdmin
+      .from('documents')
+      .select('id')
+      .eq('id', documentId)
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (documentError) throw new HttpError(500, documentError.message)
+    if (!document) throw new HttpError(404, 'Document not found.')
+    res.json({ status: getPrepStatus(documentId) ?? 'done' })
+  }),
+)
+
 documentsRouter.delete(
   '/:id',
   asyncHandler(async (req, res) => {
@@ -282,6 +314,8 @@ documentsRouter.delete(
     // Ask any in-flight processing run to stop before it re-creates rows.
     const token = processingDocs.get(documentId)
     if (token) token.cancelled = true
+    // Stop tracking background preparation for this document.
+    stopPrep(documentId)
 
     const counts: Record<string, number> = {
       attempt_answers: 0,
