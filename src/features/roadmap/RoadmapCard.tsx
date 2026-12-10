@@ -5,6 +5,7 @@ import type { Recommendation, RecommendationType } from '../../lib/types'
 import { supabase } from '../../lib/supabase'
 
 const RECOMMENDATION_LABELS: Record<RecommendationType, string> = {
+  review_now: 'Review now',
   review_notes_simple: 'Simplify',
   clear_misconception: 'Clear gap',
   quiz_foundation: 'Foundation quiz',
@@ -19,6 +20,10 @@ export function RoadmapCard() {
   const steps = (roadmap?.steps ?? []).filter((step) => !step.done).slice(0, 3)
 
   const openRecommendation = (recommendation: Recommendation) => {
+    if (recommendation.target.panel === 'review') {
+      openPanel('review')
+      return
+    }
     if (recommendation.target.panel === 'learn') {
       openPanel('learn', { topicId: recommendation.target.topicId })
       return

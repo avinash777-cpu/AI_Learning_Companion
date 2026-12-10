@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Bar,
   BarChart,
@@ -10,13 +10,15 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { ArrowRight, Flame, LayoutDashboard } from 'lucide-react'
+import { ArrowRight, Clock, Flame, LayoutDashboard } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
-import type { Recommendation, RecommendationType } from '../../lib/types'
+import { api } from '../../lib/api'
+import type { Recommendation, RecommendationType, ReviewSummary } from '../../lib/types'
 import { percent, shortDate, strengthOf } from '../../lib/utils'
 import { PanelShell } from '../../components/PanelShell'
 
 const RECOMMENDATION_LABELS: Record<RecommendationType, string> = {
+  review_now: 'Review now',
   review_notes_simple: 'Simplify',
   clear_misconception: 'Clear gap',
   quiz_foundation: 'Foundation quiz',
@@ -61,6 +63,10 @@ export function DashboardPanel() {
   } = useApp()
 
   const openRecommendation = (recommendation: Recommendation) => {
+    if (recommendation.target.panel === 'review') {
+      openPanel('review')
+      return
+    }
     if (recommendation.target.panel === 'learn') {
       openPanel('learn', { topicId: recommendation.target.topicId })
       return
@@ -84,6 +90,22 @@ export function DashboardPanel() {
   const stats = dashboard?.stats ?? []
   const activity = dashboard?.activity ?? []
   const streak = dashboard?.streak ?? 0
+  const [summary, setSummary] = useState<ReviewSummary | null>(null)
+
+  const loadSummary = useCallback(async () => {
+    if (!userId) return
+    try {
+      const summary = await api.getReviewsSummary()
+      setSummary(summary)
+    } catch {
+      // Review summary is a bonus; silence failures so they never surface a toast.
+    }
+  }, [userId])
+
+  useEffect(() => {
+    if (userId) void loadSummary()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, loadSummary])
 
   const lineData = attempts.map((attempt) => ({
     date: shortDate(attempt.created_at),
@@ -174,6 +196,46 @@ export function DashboardPanel() {
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {summary && summary.dueNow > 0 && (
+            <div className="glass-soft p-3">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <h3 className="mb-0 text-xs font-medium">Review ahead</h3>
+                <Clock size={13} strokeWidth={1.5} className="muted" />
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <span className="flex-1">
+                  <span className="block text-[11px] font-medium">{summary.dueNow}</span>
+                  <span className="block text-[10px] muted">due now</span>
+                </span>
+                <span className="flex-1">
+                  <span className="block text-[11px] font-medium">{summary.dueToday}</span>
+                  <span className="block text-[10px] muted">due today</span>
+                </span>
+                {summary.nextDue && (
+                  <span className="flex-1">
+                    <span className="block text-[11px] font-medium">
+                      {new Date(summary.nextDue).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                    </span>
+                    <span className="block text-[10px] muted">next due</span>
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 grid grid-cols-7 gap-[2px]">
+                {summary.forecast14d.map((day) => (
+                  <div
+                    key={day.date}
+                    className="aspect-square rounded-sm"
+                    style={{
+                      background: day.due > 0 ? 'rgba(246,181,109,.35)' : 'rgba(255,255,255,.06)',
+                    }}
+                    title={`${day.date}: ${day.due} due`}
+                  />
+                ))}
+              </div>
+              <p className="mt-1 text-[10px] muted text-center">14-day forecast · amber = due</p>
             </div>
           )}
 

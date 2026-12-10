@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check, ChevronRight } from 'lucide-react'
 import { GlassPanel } from '../../components/GlassPanel'
 import { LevelBadge, LEVEL_LABELS } from '../../components/LevelBadge'
 import { useApp } from '../../context/AppContext'
+import { api } from '../../lib/api'
 import { dotColor, strengthLabel, strengthOf } from '../../lib/utils'
 
 export function TopicsCard() {
@@ -17,6 +18,23 @@ export function TopicsCard() {
   } = useApp()
   const scrollRef = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
+  const [dueByTopic, setDueByTopic] = useState<Record<string, number>>({})
+
+  const loadDueCounts = useCallback(async () => {
+    try {
+      const { due } = await api.getReviewsDue(100)
+      const counts: Record<string, number> = {}
+      for (const item of due) counts[item.topicId] = (counts[item.topicId] ?? 0) + 1
+      setDueByTopic(counts)
+    } catch {
+      // Due counts are a bonus; silence failures so they never surface a toast.
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadDueCounts()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     const element = scrollRef.current
@@ -121,6 +139,15 @@ export function TopicsCard() {
                       >
                         <AlertCircle size={12} strokeWidth={1.75} />
                         <span className="topic-mis-count">{gapCount}</span>
+                      </span>
+                    )}
+                    {dueByTopic[topic.id] && (
+                      <span
+                        className="topic-due"
+                        title={`${dueByTopic[topic.id]} review${dueByTopic[topic.id] === 1 ? '' : 's'} due`}
+                        aria-label={`${dueByTopic[topic.id]} review${dueByTopic[topic.id] === 1 ? '' : 's'} due`}
+                      >
+                        <span className="topic-due-count">{dueByTopic[topic.id]}</span>
                       </span>
                     )}
                     <ChevronRight

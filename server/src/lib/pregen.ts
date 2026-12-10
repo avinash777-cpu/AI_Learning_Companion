@@ -1,6 +1,7 @@
 import { supabaseAdmin } from './supabase'
 import { generateNotes } from './notes-gen'
 import { generateQuestions } from './quiz-gen'
+import { generateFlashcardsForTopic } from './flashcards'
 import type { Level } from './levels'
 
 // In-memory status of background preparation per document.
@@ -101,6 +102,14 @@ export function startPrep(
           },
           { onConflict: 'user_id,topic_id' },
         )
+
+        // 1b) Derive flashcards from the notes (no extra LLM call) and create due
+        // review items so the student can start reviewing soon after upload.
+        try {
+          await generateFlashcardsForTopic({ userId, topicId, documentId: topic.document_id })
+        } catch (flashcardError) {
+          console.error('[prep] flashcards failed for topic', topicId, flashcardError)
+        }
 
         // 2) Generate a bank of 8 questions at the topic's level (default 2).
         // Best-effort: notes are already saved, so a question-bank failure

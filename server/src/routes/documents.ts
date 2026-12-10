@@ -335,6 +335,9 @@ documentsRouter.delete(
       roadmaps: 0,
       roadmap_steps: 0,
       documents: 0,
+      flashcards: 0,
+      review_items: 0,
+      review_log: 0,
     }
 
     const { data: topicRows, error: topicError } = await supabaseAdmin
@@ -405,6 +408,17 @@ documentsRouter.delete(
     counts.topic_notes += await deleteAndCount('topic_notes', (query) =>
       query.eq('user_id', userId).eq('document_id', documentId),
     )
+    counts.flashcards = await deleteAndCount('flashcards', (query) =>
+      query.eq('user_id', userId).eq('document_id', documentId),
+    )
+    counts.review_items = await deleteAndCount('review_items', (query) =>
+      query.eq('user_id', userId).eq('document_id', documentId),
+    )
+    if (topicIds.length > 0) {
+      counts.review_log += await deleteAndCount('review_log', (query) =>
+        query.eq('user_id', userId).in('topic_id', topicIds),
+      )
+    }
     counts.chunks = await deleteAndCount('chunks', (query) =>
       query.eq('user_id', userId).eq('document_id', documentId),
     )

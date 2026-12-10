@@ -5,6 +5,7 @@ import { generateNotes, notesSchema, sourcePagesOf } from '../lib/notes-gen'
 import type { NotesChunk, NotesContent } from '../lib/notes-gen'
 import { supabaseAdmin } from '../lib/supabase'
 import { computeLevelSnapshots } from '../lib/levels-data'
+import { generateFlashcardsForTopic } from '../lib/flashcards'
 
 export const topicsRouter = Router()
 
@@ -253,5 +254,30 @@ topicsRouter.post(
     if (!updated) throw new HttpError(404, 'Generate notes for this topic first.')
 
     res.json({ read_at: updated.read_at as string })
+  }),
+)
+
+topicsRouter.post(
+  '/:topicId/flashcards/generate',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const topicId = z.string().uuid().parse(req.params.topicId)
+
+    const { data: topic, error: topicError } = await supabaseAdmin
+      .from('topics')
+      .select('id, document_id')
+      .eq('id', topicId)
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (topicError) throw new HttpError(500, topicError.message)
+    if (!topic) throw new HttpError(404, 'Topic not found.')
+
+    const result = await generateFlashcardsForTopic({
+      userId,
+      topicId,
+      documentId: topic.document_id,
+    })
+
+    res.json({ created: result.created, topicId })
   }),
 )

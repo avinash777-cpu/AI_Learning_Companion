@@ -1798,6 +1798,25 @@ html[data-perf='lite'] .top-bar-menu {
   line-height: 1;
 }
 
+.topic-due {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--amber);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.topic-due-count {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .mis-gap-chip {
   display: inline-flex;
   align-items: center;

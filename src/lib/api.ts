@@ -2,11 +2,17 @@ import { supabase } from './supabase'
 import type {
   DiagnoseResult,
   DifficultyLevel,
+  DueItem,
   FollowupResult,
+  FlashcardGenerateOutput,
   Misconception,
   Quiz,
   QuizQuestion,
+  RateOutput,
   Recommendation,
+  ReviewQuizOutput,
+  ReviewRating,
+  ReviewSummary,
   Source,
   SubmitResult,
   TopicLevel,
@@ -217,6 +223,35 @@ export const api = {
   markTopicNotesRead(topicId: string) {
     return request<{ read_at: string }>(`/api/topics/${topicId}/notes/read`, {
       method: 'POST',
+    })
+  },
+
+  getReviewsDue(limit = 20) {
+    const query = `?limit=${encodeURIComponent(String(limit))}`
+    return request<{ due: DueItem[] }>(`/api/reviews/due${query}`)
+  },
+
+  getReviewsSummary() {
+    return request<ReviewSummary>('/api/reviews/summary')
+  },
+
+  rateReviewItem(id: string, body: { rating: ReviewRating; answer?: string | null }) {
+    return request<RateOutput>(`/api/reviews/${id}/rate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  },
+
+  generateFlashcards(topicId: string) {
+    return request<FlashcardGenerateOutput>(`/api/topics/${topicId}/flashcards/generate`, {
+      method: 'POST',
+    })
+  },
+
+  createReviewQuiz(limit = 5) {
+    return request<ReviewQuizOutput>('/api/reviews/quiz', {
+      method: 'POST',
+      body: JSON.stringify({ limit }),
     })
   },
 

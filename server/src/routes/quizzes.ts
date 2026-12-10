@@ -759,6 +759,33 @@ quizzesRouter.post(
       }
     }
 
+    // Wrong answers in quizzes automatically create question review items due tomorrow.
+    try {
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      const wrongResults = results.filter(
+        (result) => !result.correct && result.question.topic_id,
+      )
+      for (const result of wrongResults) {
+        await supabaseAdmin.from('review_items').insert({
+          user_id: userId,
+          topic_id: result.question.topic_id,
+          document_id: quiz.document_id,
+          flashcard_id: null,
+          question_id: result.question.id,
+          kind: 'question',
+          ease: 2.5,
+          interval_days: 0,
+          repetitions: 0,
+          lapses: 0,
+          due_at: tomorrow,
+          last_rating: null,
+          last_reviewed_at: null,
+        })
+      }
+    } catch {
+      // Review item creation is best-effort; never fail a graded attempt.
+    }
+
     const levelUpdates: {
       topicId: string
       topic: string

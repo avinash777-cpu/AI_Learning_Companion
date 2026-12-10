@@ -157,6 +157,7 @@ export interface LevelUpdate {
 }
 
 export type RecommendationType =
+  | 'review_now'
   | 'review_notes_simple'
   | 'clear_misconception'
   | 'quiz_foundation'
@@ -170,7 +171,7 @@ export interface Recommendation {
   topic: string
   reason: string
   target: {
-    panel: 'learn' | 'quiz' | 'gaps'
+    panel: 'learn' | 'quiz' | 'gaps' | 'review'
     topicId: string
     level?: DifficultyLevel
     misconceptionId?: string
@@ -269,4 +270,89 @@ export interface FollowupResult {
   suggestNotes: boolean
   simplerExplanation: string | null
   misconception: Misconception
+}
+
+export type ReviewRating = 'forgot' | 'hard' | 'good' | 'easy'
+
+export interface ReviewItem {
+  id: string
+  user_id: string
+  topic_id: string
+  document_id: string
+  flashcard_id: string | null
+  question_id: string | null
+  kind: 'flashcard' | 'question'
+  ease: number
+  interval_days: number
+  repetitions: number
+  lapses: number
+  due_at: string
+  last_rating: ReviewRating | null
+  last_reviewed_at: string | null
+  created_at: string
+}
+
+export interface DueItem extends ReviewItem {
+  topicId: string
+  topicName: string
+  sourceLabel: string
+  intervalDays: number
+  ease: number
+  repetitions: number
+  front: string | null
+  back: string | null
+  question: string | null
+  options: string[] | null
+  correctIndex: number | null
+  referenceAnswer: string | null
+  explanation: string | null
+  sourcePage: number | null
+}
+
+export interface ReviewSummary {
+  dueNow: number
+  dueToday: number
+  dueThisWeek: number
+  perTopic: { topicId: string; topicName: string; due: number; retention: number | null }[]
+  nextDue: string | null
+  forecast14d: { date: string; due: number }[]
+}
+
+export interface Flashcard {
+  id: string
+  front: string
+  back: string
+  sourcePage: number | null
+  sourceKind: string
+}
+
+export interface FlashcardGenerateOutput {
+  created: number
+  topicId: string
+}
+
+export interface RateOutput {
+  item: ReviewItem
+  correct: boolean | null
+  schedule: { ease: number; intervalDays: number; repetitions: number; dueAt: string }
+}
+
+export interface ReviewQuizItem {
+  id: string
+  kind: 'question'
+  question: string
+  options: string[] | null
+  correctIndex: number | null
+  referenceAnswer: string
+  explanation: string
+  sourcePage: number | null
+  topicId: string
+  topicName: string
+  reviewItemId: string | null
+  questionId: string
+}
+
+export interface ReviewQuizOutput {
+  quizId: string
+  questions: ReviewQuizItem[]
 }

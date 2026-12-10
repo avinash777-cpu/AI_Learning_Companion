@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 
-export type PanelLoaderKey = 'ask' | 'quiz' | 'gaps' | 'roadmap' | 'dashboard' | 'learn'
+export type PanelLoaderKey = 'ask' | 'quiz' | 'gaps' | 'roadmap' | 'dashboard' | 'learn' | 'review'
 
 type PanelModule = { default: ComponentType }
 
@@ -20,6 +20,10 @@ export const panelLoaders: Record<PanelLoaderKey, () => Promise<PanelModule>> = 
     })),
   learn: () =>
     import('../features/topics/LearnPanel').then((module) => ({ default: module.LearnPanel })),
+  review: () =>
+    import('../features/review/ReviewPanel').then((module) => ({
+      default: module.ReviewPanel,
+    })),
 }
 
 export function prefetchPanel(key: PanelLoaderKey) {

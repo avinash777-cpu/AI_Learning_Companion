@@ -8,6 +8,7 @@ const GapsPanel = lazy(panelLoaders.gaps)
 const QuizPanel = lazy(panelLoaders.quiz)
 const RoadmapPanel = lazy(panelLoaders.roadmap)
 const LearnPanel = lazy(panelLoaders.learn)
+const ReviewPanel = lazy(panelLoaders.review)
 
 function LoadingPanel() {
   return (
@@ -44,6 +45,8 @@ export function PanelHost() {
       <RoadmapPanel />
     ) : panel === 'learn' ? (
       <LearnPanel />
+    ) : panel === 'review' ? (
+      <ReviewPanel />
     ) : (
       <DashboardPanel />
     )

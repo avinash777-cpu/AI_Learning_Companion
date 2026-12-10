@@ -13,6 +13,7 @@ import { documentsRouter } from './routes/documents'
 import { attemptsRouter, misconceptionsRouter } from './routes/misconceptions'
 import { quizzesRouter } from './routes/quizzes'
 import { recommendationsRouter } from './routes/recommendations'
+import { reviewsRouter } from './routes/reviews'
 import { roadmapRouter } from './routes/roadmap'
 import { topicsRouter } from './routes/topics'
 
@@ -60,6 +61,7 @@ app.use('/api/attempts', requireAuth, attemptsRouter)
 app.use('/api/misconceptions', requireAuth, misconceptionsRouter)
 app.use('/api/roadmap', requireAuth, roadmapRouter)
 app.use('/api/topics', requireAuth, topicsRouter)
+app.use('/api/reviews', requireAuth, reviewsRouter)
 app.use('/api/recommendations', requireAuth, recommendationsRouter)
 
 app.use((_req, res) => {

@@ -1,6 +1,7 @@
 import type { Level, LevelTrend } from './levels'
 
 export type RecommendationType =
+  | 'review_now'
   | 'review_notes_simple'
   | 'clear_misconception'
   | 'quiz_foundation'
@@ -19,6 +20,7 @@ export interface RecommendationInput {
   answered: number
   read: boolean
   openMisconceptions: { id: string; concept: string }[]
+  dueCount: number
 }
 
 export interface Recommendation {
@@ -27,7 +29,7 @@ export interface Recommendation {
   topic: string
   reason: string
   target: {
-    panel: 'learn' | 'quiz' | 'gaps'
+    panel: 'learn' | 'quiz' | 'gaps' | 'review'
     topicId: string
     level?: Level
     misconceptionId?: string
@@ -50,6 +52,19 @@ export function buildRecommendations(
     if (seen.has(key) || recommendations.length >= limit) return
     seen.add(key)
     recommendations.push(item)
+  }
+
+  for (const input of inputs) {
+    if (input.dueCount > 0) {
+      push({
+        type: 'review_now',
+        topicId: input.topicId,
+        topic: input.topicName,
+        reason: `You have ${input.dueCount} review${input.dueCount === 1 ? '' : 's'} due. Start a spaced-repetition review to keep them fresh.`,
+        target: { panel: 'review', topicId: input.topicId },
+      })
+    }
+    if (recommendations.length >= limit) return recommendations
   }
 
   for (const input of inputs) {
