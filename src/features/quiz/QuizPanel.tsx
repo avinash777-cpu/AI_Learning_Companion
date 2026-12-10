@@ -196,6 +196,7 @@ export function QuizPanel() {
           }
           if (event.type === 'done') {
             questionCount = event.questionCount
+            if (event.quizId) setQuiz((current) => (current ? { ...current, id: event.quizId } : current))
             setStreamDone(true)
             if (streamTimeout.current) {
               clearTimeout(streamTimeout.current)
@@ -733,7 +734,10 @@ export function QuizPanel() {
                 type="button"
                 className="btn btn-primary"
                 onClick={advance}
-                disabled={!answers[current.id]?.trim()}
+                disabled={
+                  !answers[current.id]?.trim() ||
+                  (index === quiz.questions.length - 1 && !streamDone)
+                }
               >
                 {index === quiz.questions.length - 1 ? 'Finish' : 'Next'}
                 <ArrowRight size={15} strokeWidth={1.5} />

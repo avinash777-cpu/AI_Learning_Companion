@@ -553,12 +553,6 @@ quizzesRouter.post(
           level: (toLevel(q.difficulty) as Level) ?? resolvedLevel,
         }))
 
-        // Stream bank questions immediately as they arrive.
-        for (const question of generated) {
-          if (closed) break
-          send({ type: 'question', question: question as any, index: generated.indexOf(question) })
-        }
-
         if (generated.length < count) {
           const extra = await generateQuestions(chunks, topics, count - generated.length, {
             difficulty,
@@ -571,7 +565,6 @@ quizzesRouter.post(
           for (const question of extra) {
             if (closed) break
             generated.push(question)
-            send({ type: 'question', question: question as any, index: generated.indexOf(question) - 1 })
           }
         }
 
@@ -588,10 +581,6 @@ quizzesRouter.post(
           topicLevels,
           singleTopicId,
         })
-        for (const question of generated) {
-          if (closed) break
-          send({ type: 'question', question: question as any, index: generated.indexOf(question) })
-        }
         if (!retryQuestionIds && singleTopicId && resolvedLevel != null) {
           setQuizCache(singleTopicId, resolvedLevel, count, generated)
         }
@@ -599,7 +588,10 @@ quizzesRouter.post(
 
       if (closed) return
 
-      // Persist quiz + questions.
+      // Persist the quiz and its questions BEFORE streaming so the client
+      // receives the real persisted question ids under the real quiz id.
+      // Submitting later then matches quiz_id + question.id exactly for bank,
+      // streamed and retry-wrong-questions quizzes alike.
       const quizTopicId = singleTopicId
       const { data: quiz, error: quizError } = await supabaseAdmin
         .from('quizzes')
@@ -613,7 +605,7 @@ quizzesRouter.post(
         .single()
       if (quizError || !quiz) throw new HttpError(500, quizError?.message ?? 'Could not save quiz.')
 
-      const { error: questionError } = await supabaseAdmin.from('questions').insert(
+      const { data: inserted, error: questionError } = await supabaseAdmin.from('questions').insert(
         generated.map((question, index) => ({
           user_id: userId,
           quiz_id: quiz.id,
@@ -628,10 +620,29 @@ quizzesRouter.post(
           source_page: question.sourcePage,
           difficulty: question.level,
         })),
-      )
+      ).select('*')
       if (questionError) throw new HttpError(500, questionError.message)
 
-      send({ type: 'done', quizId: quiz.id as string, questionCount: generated.length })
+      const questions = (inserted ?? []) as DbQuestion[]
+      const clientQuestions = questions.map((question) => ({
+        id: question.id as string,
+        question: question.question,
+        type: question.type,
+        options: question.options,
+        topicId: question.topic_id,
+        sourcePage: question.source_page,
+        difficulty: toLevel(question.difficulty),
+      }))
+
+      // Stream questions, each carrying its persisted id.
+      for (let i = 0; i < clientQuestions.length; i += 1) {
+        if (closed) break
+        send({ type: 'question', question: clientQuestions[i], index: i })
+      }
+
+      if (closed) return
+
+      send({ type: 'done', quizId: quiz.id as string, questionCount: clientQuestions.length })
       if (!closed) res.write('data: [DONE]\n\n')
       res.end()
     } catch (error) {
