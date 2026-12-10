@@ -521,6 +521,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!userId) return
+    // Switching or removing the active document clears any stale preselected quiz
+    // topic/level so a topic from a previous document is never regenerated.
+    setQuizTopicId(null)
+    setQuizLevel(null)
     void refreshTopics(activeDocId)
     void refreshRoadmap()
     void refreshNotesMeta(activeDocId)

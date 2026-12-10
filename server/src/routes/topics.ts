@@ -138,11 +138,18 @@ topicsRouter.get(
     await loadTopic(userId, topicId)
 
     const note = await findNote(userId, topicId)
-    if (!note) throw new HttpError(404, 'No notes for this topic yet.')
+    if (!note) {
+      // No cached or prepared notes yet is not an error.
+      res.json({ notes: null })
+      return
+    }
 
     if (req.query.style === 'simple') {
       const variant = simpleVariant(note.content)
-      if (!variant) throw new HttpError(404, 'No simple notes for this topic yet.')
+      if (!variant) {
+        res.json({ notes: { ...serializeNote(note), content: null } })
+        return
+      }
       res.json({ notes: { ...serializeNote(note), content: variant } })
       return
     }

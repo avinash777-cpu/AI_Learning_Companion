@@ -56,6 +56,16 @@ const COUNTS = [3, 5, 8, 10]
 const DIFFICULTIES: Difficulty[] = ['easy', 'medium', 'hard']
 const LEVELS: DifficultyLevel[] = [1, 2, 3]
 
+// Quiz start-screen draft. Persists across panel opens/closes within a session so the
+// user's question count, difficulty and level choice are never reset by re-renders,
+// panel reopen or prefetching. Deep links only pre-select on a fresh draft.
+const quizDraft: {
+  topicId: string | null
+  count: number
+  difficulty: Difficulty
+  level: DifficultyLevel | null
+} = { topicId: null, count: 5, difficulty: 'medium', level: null }
+
 function verdictFor(score: number): string {
   if (score >= 0.9) return 'Excellent — you have this down.'
   if (score >= 0.75) return 'Solid work — a few details to tighten up.'
@@ -96,16 +106,20 @@ export function QuizPanel() {
   } = useApp()
 
   const [phase, setPhase] = useState<Phase>('setup')
-  const [topicId, setTopicId] = useState<string | null>(quizTopicId)
-  const [count, setCount] = useState(5)
-  const [difficulty, setDifficulty] = useState<Difficulty>('medium')
-  const [level, setLevel] = useState<DifficultyLevel | null>(quizLevel)
+  const [topicId, setTopicId] = useState<string | null>(() => {
+    return quizDraft.topicId ?? quizTopicId ?? null
+  })
+  const [count, setCount] = useState<number>(() => quizDraft.count ?? 5)
+  const [difficulty, setDifficulty] = useState<Difficulty>(() => quizDraft.difficulty ?? 'medium')
+  const [level, setLevel] = useState<DifficultyLevel | null>(() => {
+    if (quizDraft.level != null) return quizDraft.level
+    return quizLevel ?? null
+  })
   const [quiz, setQuiz] = useState<Quiz | null>(null)
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [result, setResult] = useState<SubmitResult | null>(null)
   const [busy, setBusy] = useState(false)
-  const autoRan = useRef(false)
   const diagnosisRun = useRef(0)
   const [diagnosis, setDiagnosis] = useState<DiagnosisState>({ status: 'idle' })
   const [followupUi, setFollowupUi] = useState<Record<string, FollowupUiState>>({})
@@ -113,10 +127,6 @@ export function QuizPanel() {
   const [streamDone, setStreamDone] = useState(false)
   const streamStartTime = useRef<number | null>(null)
   const streamTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    setLevel(quizLevel)
-  }, [quizLevel])
 
   const selectedLevel = topicId
     ? topicLevels.find((item) => item.topicId === topicId) ?? null
@@ -210,12 +220,16 @@ export function QuizPanel() {
     [activeDocId, topicId, count, difficulty, level, addToast],
   )
 
+  // Clear a stale preselected topic when the active document changes or a document is
+  // removed, so a topic from a previous document is never sent to the generate endpoint.
   useEffect(() => {
-    if (quizTopicId && activeDocId && !autoRan.current) {
-      autoRan.current = true
-      void generate(quizTopicId)
+    if (topicId && topics.length > 0 && !topics.some((item) => item.id === topicId)) {
+      setTopicId(null)
+      quizDraft.topicId = null
+      setLevel(null)
+      quizDraft.level = null
     }
-  }, [quizTopicId, activeDocId, generate])
+  }, [topicId, topics, activeDocId])
 
   const current = quiz?.questions[index] ?? null
 
@@ -418,7 +432,7 @@ export function QuizPanel() {
     setResult(null)
     setAnswers({})
     setIndex(0)
-    setLevel(quizLevel)
+    setLevel(quizDraft.level ?? quizLevel ?? null)
     setDiagnosis({ status: 'idle' })
     setFollowupUi({})
   }
@@ -487,8 +501,11 @@ export function QuizPanel() {
               className="field"
               value={topicId ?? ''}
               onChange={(event) => {
-                setTopicId(event.target.value || null)
+                const next = event.target.value || null
+                setTopicId(next)
+                quizDraft.topicId = next
                 setLevel(null)
+                quizDraft.level = null
               }}
             >
               <option value="">All topics</option>
@@ -508,7 +525,10 @@ export function QuizPanel() {
                   key={value}
                   type="button"
                   className={`btn btn-sm ${count === value ? 'btn-primary' : ''}`}
-                  onClick={() => setCount(value)}
+                  onClick={() => {
+                    quizDraft.count = value
+                    setCount(value)
+                  }}
                   aria-pressed={count === value}
                 >
                   {value}
@@ -525,7 +545,10 @@ export function QuizPanel() {
                   key={value}
                   type="button"
                   className={`btn btn-sm capitalize ${difficulty === value ? 'btn-primary' : ''}`}
-                  onClick={() => setDifficulty(value)}
+                  onClick={() => {
+                    quizDraft.difficulty = value
+                    setDifficulty(value)
+                  }}
                   aria-pressed={difficulty === value}
                 >
                   {value}
@@ -548,17 +571,23 @@ export function QuizPanel() {
                 <button
                   type="button"
                   className={`btn btn-sm ${level === null ? 'btn-primary' : ''}`}
-                  onClick={() => setLevel(null)}
+                  onClick={() => {
+                    quizDraft.level = null
+                    setLevel(null)
+                  }}
                   aria-pressed={level === null}
                 >
-                  Auto
+                  {level === null ? `Auto: ${LEVEL_LABELS[selectedLevel?.level ?? 2]}` : 'Auto'}
                 </button>
                 {LEVELS.map((value) => (
                   <button
                     key={value}
                     type="button"
                     className={`btn btn-sm ${level === value ? 'btn-primary' : ''}`}
-                    onClick={() => setLevel(value)}
+                    onClick={() => {
+                      quizDraft.level = value
+                      setLevel(value)
+                    }}
                     aria-pressed={level === value}
                   >
                     {LEVEL_LABELS[value]}

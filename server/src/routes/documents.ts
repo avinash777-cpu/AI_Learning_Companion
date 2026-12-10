@@ -291,8 +291,13 @@ documentsRouter.get(
       .eq('user_id', userId)
       .maybeSingle()
     if (documentError) throw new HttpError(500, documentError.message)
-    if (!document) throw new HttpError(404, 'Document not found.')
-    res.json({ status: getPrepStatus(documentId) ?? 'done' })
+    // A removed or never-prepared document is not an error: report ready:false.
+    if (!document) {
+      res.json({ status: 'done', ready: false })
+      return
+    }
+    const status = getPrepStatus(documentId) ?? 'done'
+    res.json({ status, ready: status === 'done' })
   }),
 )
 
