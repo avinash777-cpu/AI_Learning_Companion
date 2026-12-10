@@ -129,14 +129,25 @@ reviewsRouter.get(
 
     const { data: items, error: itemsError } = await supabaseAdmin
       .from('review_items')
-      .select('id, topic_id, due_at, last_rating, ease, interval_days, repetitions, lapses')
+      .select('id, topic_id, due_at, last_rating, kind, ease, interval_days, repetitions, lapses')
       .eq('user_id', userId)
       .order('due_at', { ascending: true })
     if (itemsError) throw new HttpError(500, itemsError.message)
 
-    const allItems = (items ?? []) as { id: string; topic_id: string; due_at: string }[]
+    const allItems = (items ?? []) as {
+      id: string
+      topic_id: string
+      due_at: string
+      last_rating: string | null
+      kind: string
+      ease: number
+      interval_days: number
+      repetitions: number
+      lapses: number
+    }[]
 
     const dueNow = allItems.filter((i) => i.due_at <= now.toISOString()).length
+    const newCards = allItems.filter((i) => i.kind === 'flashcard' && i.last_rating == null).length
     const dueToday = allItems.filter(
       (i) => i.due_at >= todayStart && i.due_at <= todayEnd,
     ).length
@@ -213,6 +224,7 @@ reviewsRouter.get(
       dueNow,
       dueToday,
       dueThisWeek,
+      newCards,
       perTopic: perTopicList.map((p) => ({
         ...p,
         retention: retentionByTopic.get(p.topicId) ?? null,
@@ -220,6 +232,49 @@ reviewsRouter.get(
       nextDue,
       forecast14d: forecast,
     })
+  }),
+)
+
+reviewsRouter.get(
+  '/new',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const limit = z.coerce.number().int().min(1).max(100).default(20).parse(req.query.limit)
+
+    const { data: items, error } = await supabaseAdmin
+      .from('review_items')
+      .select(
+        `*,
+        flashcards (front, back, source_page, source_kind),
+        topics (name)`,
+      )
+      .eq('user_id', userId)
+      .eq('kind', 'flashcard')
+      .is('last_rating', null)
+      .order('created_at', { ascending: true })
+      .limit(limit)
+    if (error) throw new HttpError(500, error.message)
+
+    const news = (items ?? []).map((item: any) => {
+      const flashcard = item.flashcards?.[0] ?? null
+      const topic = item.topics?.[0] ?? null
+      return {
+        id: item.id,
+        kind: item.kind,
+        topicId: item.topic_id,
+        topicName: topic?.name ?? 'Topic',
+        front: flashcard?.front ?? null,
+        back: flashcard?.back ?? null,
+        sourcePage: flashcard?.source_page ?? null,
+        sourceKind: flashcard?.source_kind ?? null,
+        dueAt: item.due_at,
+        ease: item.ease,
+        intervalDays: item.interval_days,
+        repetitions: item.repetitions,
+      }
+    })
+
+    res.json({ newCards: news })
   }),
 )
 

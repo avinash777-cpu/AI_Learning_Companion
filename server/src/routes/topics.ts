@@ -5,7 +5,7 @@ import { generateNotes, notesSchema, sourcePagesOf } from '../lib/notes-gen'
 import type { NotesChunk, NotesContent } from '../lib/notes-gen'
 import { supabaseAdmin } from '../lib/supabase'
 import { computeLevelSnapshots } from '../lib/levels-data'
-import { generateFlashcardsForTopic } from '../lib/flashcards'
+import { ensureFlashcardsForTopic, generateFlashcardsForTopic } from '../lib/flashcards'
 
 export const topicsRouter = Router()
 
@@ -145,6 +145,16 @@ topicsRouter.get(
       return
     }
 
+    // Derive flashcards from cached notes on fetch (no extra LLM call). Idempotent:
+    // existing flashcards/review items are never wiped.
+    void ensureFlashcardsForTopic({
+      userId,
+      topicId,
+      documentId: note.document_id,
+    }).catch((flashcardError) => {
+      console.error('[topics] flashcards failed on notes fetch for topic', topicId, flashcardError)
+    })
+
     if (req.query.style === 'simple') {
       const variant = simpleVariant(note.content)
       if (!variant) {
@@ -227,6 +237,16 @@ topicsRouter.post(
       throw new HttpError(500, saveError?.message ?? 'Could not save notes.')
     }
 
+    // Derive flashcards from the saved notes (no extra LLM call). Best-effort so a
+    // flashcard failure never fails notes generation.
+    void ensureFlashcardsForTopic({
+      userId,
+      topicId: topic.id,
+      documentId: topic.document_id,
+    }).catch((flashcardError) => {
+      console.error('[topics] flashcards failed for topic', topic.id, flashcardError)
+    })
+
     res.json({
       notes: simple
         ? { ...serializeNote(saved as NoteRow), content: generated }
@@ -241,7 +261,7 @@ topicsRouter.post(
   asyncHandler(async (req, res) => {
     const userId = requireUserId(req)
     const topicId = z.string().uuid().parse(req.params.topicId)
-    await loadTopic(userId, topicId)
+    const topic = await loadTopic(userId, topicId)
 
     const { data: updated, error } = await supabaseAdmin
       .from('topic_notes')
@@ -252,6 +272,15 @@ topicsRouter.post(
       .maybeSingle()
     if (error) throw new HttpError(500, error.message)
     if (!updated) throw new HttpError(404, 'Generate notes for this topic first.')
+
+    // Derive flashcards from the notes now that they are marked read. Best-effort.
+    void ensureFlashcardsForTopic({
+      userId,
+      topicId: topic.id,
+      documentId: topic.document_id,
+    }).catch((flashcardError) => {
+      console.error('[topics] flashcards failed on read for topic', topic.id, flashcardError)
+    })
 
     res.json({ read_at: updated.read_at as string })
   }),

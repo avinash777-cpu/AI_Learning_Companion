@@ -1,7 +1,7 @@
 import { supabaseAdmin } from './supabase'
 import { generateNotes } from './notes-gen'
 import { generateQuestions } from './quiz-gen'
-import { generateFlashcardsForTopic } from './flashcards'
+import { ensureFlashcardsForTopic } from './flashcards'
 import type { Level } from './levels'
 
 // In-memory status of background preparation per document.
@@ -105,8 +105,9 @@ export function startPrep(
 
         // 1b) Derive flashcards from the notes (no extra LLM call) and create due
         // review items so the student can start reviewing soon after upload.
+        // Idempotent: existing flashcards/review items are never wiped.
         try {
-          await generateFlashcardsForTopic({ userId, topicId, documentId: topic.document_id })
+          await ensureFlashcardsForTopic({ userId, topicId, documentId: topic.document_id })
         } catch (flashcardError) {
           console.error('[prep] flashcards failed for topic', topicId, flashcardError)
         }

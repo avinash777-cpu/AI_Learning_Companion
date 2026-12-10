@@ -10,6 +10,7 @@ import { assignChunks, extractTopics } from '../lib/topics'
 import type { StoredTopic } from '../lib/topics'
 import type { ChunkWithTopic } from '../lib/pregen'
 import { getPrepStatus, stopPrep } from '../lib/pregen'
+import { ensureFlashcardsForTopic } from '../lib/flashcards'
 
 export const documentsRouter = Router()
 
@@ -298,6 +299,51 @@ documentsRouter.get(
     }
     const status = getPrepStatus(documentId) ?? 'done'
     res.json({ status, ready: status === 'done' })
+  }),
+)
+
+documentsRouter.post(
+  '/:id/flashcards/backfill',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const documentId = z.string().uuid().parse(req.params.id)
+
+    const { data: document, error: documentError } = await supabaseAdmin
+      .from('documents')
+      .select('id')
+      .eq('id', documentId)
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (documentError) throw new HttpError(500, documentError.message)
+    if (!document) throw new HttpError(404, 'Document not found.')
+
+    const { data: topicRows, error: topicError } = await supabaseAdmin
+      .from('topics')
+      .select('id, document_id')
+      .eq('user_id', userId)
+      .eq('document_id', documentId)
+    if (topicError) throw new HttpError(500, topicError.message)
+
+    let created = 0
+    const topicsBackfilled: { topicId: string; created: number; skipped: boolean }[] = []
+    const errors: { topicId: string; message: string }[] = []
+    for (const topic of (topicRows ?? [])) {
+      try {
+        const result = await ensureFlashcardsForTopic({
+          userId,
+          topicId: topic.id,
+          documentId: topic.document_id,
+        })
+        created += result.created
+        topicsBackfilled.push({ topicId: topic.id, created: result.created, skipped: result.skipped })
+      } catch (flashcardError) {
+        const message = flashcardError instanceof Error ? flashcardError.message : String(flashcardError)
+        console.error('[backfill] flashcards failed for topic', topic.id, message, flashcardError)
+        errors.push({ topicId: topic.id, message })
+      }
+    }
+
+    res.json({ ok: true, documentId, created, topics: topicsBackfilled, errors })
   }),
 )
 

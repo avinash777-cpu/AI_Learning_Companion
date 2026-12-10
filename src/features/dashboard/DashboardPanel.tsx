@@ -199,20 +199,20 @@ export function DashboardPanel() {
             </div>
           )}
 
-          {summary && summary.dueNow > 0 && (
+          {summary && (
             <div className="glass-soft p-3">
               <div className="flex items-center justify-between gap-2 mb-2">
-                <h3 className="mb-0 text-xs font-medium">Review ahead</h3>
+                <h3 className="mb-0 text-xs font-medium">Review</h3>
                 <Clock size={13} strokeWidth={1.5} className="muted" />
               </div>
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex items-center gap-3 text-xs mb-3">
                 <span className="flex-1">
                   <span className="block text-[11px] font-medium">{summary.dueNow}</span>
                   <span className="block text-[10px] muted">due now</span>
                 </span>
                 <span className="flex-1">
-                  <span className="block text-[11px] font-medium">{summary.dueToday}</span>
-                  <span className="block text-[10px] muted">due today</span>
+                  <span className="block text-[11px] font-medium">{summary.newCards}</span>
+                  <span className="block text-[10px] muted">new cards</span>
                 </span>
                 {summary.nextDue && (
                   <span className="flex-1">
@@ -223,7 +223,19 @@ export function DashboardPanel() {
                   </span>
                 )}
               </div>
-              <div className="mt-2 grid grid-cols-7 gap-[2px]">
+              {summary.perTopic.length > 0 && (
+                <p className="text-[10px] muted mb-2">
+                  Retention:&nbsp;
+                  {(() => {
+                    const values = summary.perTopic
+                      .map((p) => p.retention)
+                      .filter((r): r is number => r != null)
+                    if (values.length === 0) return '—'
+                    return `${Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 100)}%`
+                  })()}
+                </p>
+              )}
+              <div className="grid grid-cols-7 gap-[2px] mb-3">
                 {summary.forecast14d.map((day) => (
                   <div
                     key={day.date}
@@ -236,6 +248,19 @@ export function DashboardPanel() {
                 ))}
               </div>
               <p className="mt-1 text-[10px] muted text-center">14-day forecast · amber = due</p>
+              {summary.dueNow === 0 && summary.newCards === 0 ? (
+                <p className="text-[10px] muted text-center mt-2">
+                  No cards yet. Open a topic&apos;s notes to create flashcards.
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm w-full mt-2"
+                  onClick={() => openPanel('review')}
+                >
+                  Start review
+                </button>
+              )}
             </div>
           )}
 

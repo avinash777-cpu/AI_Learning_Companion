@@ -307,6 +307,13 @@ export function LearnPanel() {
               I&apos;ve read this, take the quiz
               <ArrowRight size={15} strokeWidth={1.5} />
             </button>
+            <button
+              type="button"
+              className="btn btn-ghost w-full"
+              onClick={() => openPanel('review')}
+            >
+              Flashcards for this topic
+            </button>
           </div>
         </div>
       ) : (

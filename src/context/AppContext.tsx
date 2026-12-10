@@ -127,6 +127,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [noteReads, setNoteReads] = useState<Record<string, string | null>>({})
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const toastTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  // Documents for which flashcards have been backfilled this session (silent,
+  // one-off; never surfaces a toast).
+  const backfilledDocs = useRef(new Set<string>())
 
   const userId = session?.user.id ?? null
 
@@ -358,6 +361,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [userId, activeDocId, addToast],
   )
 
+  const backfillDocument = useCallback(async (docId: string | null) => {
+    if (!docId || !userId || backfilledDocs.current.has(docId)) return
+    backfilledDocs.current.add(docId)
+    // Silent, one-off backfill: creates flashcards and initial review items for
+    // every topic that already has notes. Failures are logged server-side and
+    // never surface a toast to the user.
+    try {
+      await api.backfillFlashcards(docId)
+    } catch {
+      // Best-effort; notes-driven creation covers newly generated notes.
+    }
+  }, [userId, api])
+
   const refreshDashboard = useCallback(
     async (force = false) => {
       if (!userId) return
@@ -530,8 +546,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void refreshNotesMeta(activeDocId)
     void refreshLevels(activeDocId)
     void refreshRecommendations(activeDocId)
+    // Silently backfill flashcards for the newly loaded document (once per doc).
+    void backfillDocument(activeDocId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDocId, userId])
+  }, [activeDocId, userId, backfillDocument])
 
   useEffect(() => {
     if (!userId) return
@@ -624,6 +642,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshRecommendations,
       refreshMisconceptions,
       dismissMisconception,
+      backfillDocument,
       deleteDocument,
     }),
     [
@@ -663,6 +682,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshRecommendations,
       refreshMisconceptions,
       dismissMisconception,
+      backfillDocument,
       deleteDocument,
     ],
   )

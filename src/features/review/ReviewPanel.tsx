@@ -15,7 +15,7 @@ const RATINGS: { value: ReviewRating; label: string }[] = [
   { value: 'easy', label: 'Easy' },
 ]
 
-function intervalForRating(item: DueItem, rating: ReviewRating): number {
+function intervalForRating(item: { ease: number; intervalDays: number; repetitions: number }, rating: ReviewRating): number {
   const { ease = 2.5, intervalDays = 0, repetitions = 0 } = item
   if (rating === 'forgot') return 1
   if (rating === 'hard') return Math.max(1, intervalDays * 1.2)
@@ -35,11 +35,52 @@ function formatInterval(days: number): string {
   return `${Math.round(rounded / 30)} month${Math.round(rounded / 30) > 1 ? 's' : ''}`
 }
 
+type SessionCard = {
+  id: string
+  kind: 'flashcard' | 'question'
+  topicId: string
+  topicName: string
+  front: string | null
+  back: string | null
+  question: string | null
+  options: string[] | null
+  correctIndex: number | null
+  referenceAnswer: string | null
+  explanation: string | null
+  sourcePage: number | null
+  sourceLabel: string
+  ease: number
+  intervalDays: number
+  repetitions: number
+}
+
+function toSessionCard(item: DueItem): SessionCard {
+  return {
+    id: item.id,
+    kind: item.kind,
+    topicId: item.topicId,
+    topicName: item.topicName,
+    front: item.front ?? null,
+    back: item.back ?? null,
+    question: item.question ?? null,
+    options: item.options ?? null,
+    correctIndex: item.correctIndex ?? null,
+    referenceAnswer: item.referenceAnswer ?? null,
+    explanation: item.explanation ?? null,
+    sourcePage: item.sourcePage ?? null,
+    sourceLabel: item.sourceLabel,
+    ease: item.ease ?? 2.5,
+    intervalDays: item.intervalDays ?? 0,
+    repetitions: item.repetitions ?? 0,
+  }
+}
+
 export function ReviewPanel() {
   const { openPanel, closePanel, addToast } = useApp()
 
   const [phase, setPhase] = useState<Phase>('start')
   const [due, setDue] = useState<DueItem[]>([])
+  const [newCards, setNewCards] = useState<SessionCard[]>([])
   const [index, setIndex] = useState(0)
   const [showingAnswer, setShowingAnswer] = useState(false)
   const [ratings, setRatings] = useState<Record<string, ReviewRating>>({})
@@ -51,10 +92,12 @@ export function ReviewPanel() {
     nextDue: string | null
   } | null>(null)
   const [selectedOption, setSelectedOption] = useState<number | null>(null)
+  const [sessionCards, setSessionCards] = useState<SessionCard[]>([])
   const loadRun = useRef(0)
 
-  const current = due[index] ?? null
+  const current = sessionCards[index] ?? null
   const itemKind = current?.kind
+  const isFlashcard = current?.kind === 'flashcard'
 
   const loadDue = useCallback(async () => {
     const id = ++loadRun.current
@@ -70,24 +113,69 @@ export function ReviewPanel() {
     }
   }, [])
 
+  const loadNew = useCallback(async () => {
+    const id = ++loadRun.current
+    setBusy(true)
+    setError(null)
+    try {
+      const { newCards: cards } = await api.getReviewsNew(100)
+      if (id === loadRun.current) {
+        setNewCards((cards ?? []).map((c: any) => ({
+          id: c.id,
+          kind: 'flashcard',
+          topicId: c.topicId,
+          topicName: c.topicName,
+          front: c.front ?? null,
+          back: c.back ?? null,
+          question: null,
+          options: null,
+          correctIndex: null,
+          referenceAnswer: null,
+          explanation: null,
+          sourcePage: c.sourcePage ?? null,
+          sourceLabel: c.topicName,
+          ease: c.ease ?? 2.5,
+          intervalDays: c.intervalDays ?? 0,
+          repetitions: c.repetitions ?? 0,
+        })))
+      }
+    } catch (err) {
+      if (id === loadRun.current) setError((err as Error).message || 'Could not load new cards.')
+    } finally {
+      if (id === loadRun.current) setBusy(false)
+    }
+  }, [])
+
   useEffect(() => {
     if (phase === 'start') {
       void loadDue()
+      void loadNew()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase])
 
-  const startReview = async () => {
-    if (due.length === 0) await loadDue()
-    await new Promise((r) => setTimeout(r, 50))
-    if (due.length === 0) return
+  const startSession = useCallback((cards: SessionCard[]) => {
+    setSessionCards(cards)
     setIndex(0)
     setShowingAnswer(false)
     setRatings({})
     setSelectedOption(null)
     setSummary(null)
     setError(null)
+    if (cards.length === 0) return
     setPhase('review')
+  }, [])
+
+  const startReview = async () => {
+    if (due.length === 0) await loadDue()
+    await new Promise((r) => setTimeout(r, 50))
+    startSession(due.map(toSessionCard))
+  }
+
+  const studyNew = async () => {
+    if (newCards.length === 0) await loadNew()
+    await new Promise((r) => setTimeout(r, 50))
+    startSession(newCards)
   }
 
   const showAnswer = () => {
@@ -117,7 +205,7 @@ export function ReviewPanel() {
       setRatings((prev) => ({ ...prev, [current.id]: rating }))
       setSelectedOption(null)
       setShowingAnswer(false)
-      if (index >= due.length - 1) {
+      if (index >= sessionCards.length - 1) {
         await finishReview()
       } else {
         setIndex((i) => i + 1)
@@ -131,13 +219,12 @@ export function ReviewPanel() {
 
   const finishReview = async () => {
     let goodOrEasy = 0
-    for (const item of due) {
+    for (const item of sessionCards) {
       const r = ratings[item.id]
       if (r === 'good' || r === 'easy') goodOrEasy += 1
     }
-    setSummary({ reviewed: due.length, goodOrEasy, nextDue: null })
+    setSummary({ reviewed: sessionCards.length, goodOrEasy, nextDue: null })
     setPhase('summary')
-    // Refresh summary to get the real next due time.
     try {
       const summary = await api.getReviewsSummary()
       setSummary((prev) => (prev ? { ...prev, nextDue: summary.nextDue } : prev))
@@ -157,43 +244,53 @@ export function ReviewPanel() {
     setPhase('summary')
   }
 
-  const cardProgress = due.length > 0 ? `${index + 1} of ${due.length}` : '0 of 0'
-
-  const isFlashcard = current?.kind === 'flashcard'
+  const cardProgress = sessionCards.length > 0 ? `${index + 1} of ${sessionCards.length}` : '0 of 0'
 
   return (
-    <PanelShell
-      title="Review"
-      icon={Clock}
-      side="left"
-      onClose={closePanel}
-    >
+    <PanelShell title="Review" icon={Clock} side="left" onClose={closePanel}>
       {phase === 'start' && (
         <div className="flex flex-col items-center gap-4 py-10 text-xs">
           {busy ? (
             <div className="flex flex-col items-center gap-2">
               <Loader2 size={16} strokeWidth={1.5} className="spin" style={{ color: 'var(--amber)' }} />
-              <p className="muted">Loading due reviews…</p>
+              <p className="muted">Loading reviews…</p>
             </div>
           ) : error ? (
             <div className="flex flex-col items-center gap-2">
               <p className="muted" style={{ color: 'var(--weak)' }}>{error}</p>
-              <button type="button" className="btn btn-primary" onClick={loadDue}>
+              <button type="button" className="btn btn-primary" onClick={() => void loadDue()}>
                 <RefreshCw size={13} strokeWidth={1.5} />
                 Retry
               </button>
             </div>
-          ) : due.length === 0 ? (
+          ) : due.length === 0 && newCards.length === 0 ? (
             <div className="flex flex-col items-center gap-3">
-              <p className="muted">Nothing due. Read a topic's notes to create flashcards.</p>
+              <p className="muted">No cards yet. Open a topic's notes to create flashcards.</p>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3">
-              <p className="text-xs font-medium">{due.length} review{ due.length === 1 ? '' : 's' } due</p>
-              <button type="button" className="btn btn-primary" onClick={startReview}>
-                <Sparkles size={14} strokeWidth={1.5} />
-                Start review
-              </button>
+              {due.length > 0 && (
+                <>
+                  <p className="text-xs font-medium">
+                    {due.length} review{ due.length === 1 ? '' : 's' } due
+                  </p>
+                  <button type="button" className="btn btn-primary" onClick={startReview}>
+                    <Sparkles size={14} strokeWidth={1.5} />
+                    Start review
+                  </button>
+                </>
+              )}
+              {newCards.length > 0 && (
+                <>
+                  <p className="text-xs font-medium">
+                    {newCards.length} new card{ newCards.length === 1 ? '' : 's' }
+                  </p>
+                  <button type="button" className="btn btn-ghost" onClick={studyNew}>
+                    <Sparkles size={14} strokeWidth={1.5} />
+                    Study new cards now
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -229,6 +326,7 @@ export function ReviewPanel() {
                 setError(null)
                 setSelectedOption(null)
                 setShowingAnswer(false)
+                setSessionCards([])
               }}
             >
               Close review
@@ -240,7 +338,7 @@ export function ReviewPanel() {
       {(phase === 'review' || phase === 'rating') && current && (
         <div className="flex flex-col gap-4">
           <div className="mb-2 flex items-center justify-between text-[11px] muted">
-            <span>Card {cardProgress}</span>
+            <span>{cardProgress}</span>
             <span className="uppercase tracking-wide">
               {itemKind === 'flashcard' ? 'Flashcard' : 'Question'}
             </span>
@@ -249,7 +347,7 @@ export function ReviewPanel() {
           <div className="glass-soft p-4 min-h-[220px] flex flex-col">
             {isFlashcard ? (
               <>
-                <p className="text-sm leading-relaxed">{current.front}</p>
+                <p className="text-sm leading-relaxed">{current.front ?? current.question}</p>
                 {showingAnswer && (
                   <div className="mt-3 pt-3 border-t border-white/10">
                     <p className="text-xs leading-relaxed">{current.back}</p>
@@ -257,9 +355,7 @@ export function ReviewPanel() {
                       <button
                         type="button"
                         className="source-chip mt-2"
-                        onClick={() =>
-                          void openPanel('learn', { topicId: current.topicId })
-                        }
+                        onClick={() => void openPanel('learn', { topicId: current.topicId })}
                       >
                         <ChevronRight size={10} strokeWidth={1.5} />
                         {current.sourceLabel}
@@ -388,7 +484,7 @@ export function ReviewPanel() {
 
       {phase === 'review' && !current && (
         <div className="flex flex-col items-center gap-4 py-10 text-xs">
-          <p className="muted">No due reviews right now.</p>
+          <p className="muted">No cards right now.</p>
           <button type="button" className="btn btn-ghost" onClick={() => setPhase('start')}>
             Back
           </button>

@@ -155,7 +155,7 @@ export async function generateFlashcardsForTopic({
     .eq('topic_id', topicId)
     .eq('kind', 'flashcard')
 
-  const now = new Date().toISOString()
+  const dueTomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
   const saved = await supabaseAdmin
     .from('flashcards')
     .insert(
@@ -186,11 +186,87 @@ export async function generateFlashcardsForTopic({
       interval_days: 0,
       repetitions: 0,
       lapses: 0,
-      due_at: now,
+      due_at: dueTomorrow,
       last_rating: null,
       last_reviewed_at: null,
     })),
   )
 
   return { created: flashcardRows.length, cards }
+}
+
+/**
+ * Create flashcards and initial review items for a topic from its existing
+ * notes (no extra LLM call). Idempotent: if flashcards already exist for the
+ * topic they are left untouched so review progress is never wiped. New cards
+ * are due after 1 day by the scheduler.
+ */
+export async function ensureFlashcardsForTopic({
+  userId,
+  topicId,
+  documentId,
+}: {
+  userId: string
+  topicId: string
+  documentId: string
+}): Promise<{ created: number; skipped: boolean }> {
+  const { data: note, error: noteError } = await supabaseAdmin
+    .from('topic_notes')
+    .select('content')
+    .eq('user_id', userId)
+    .eq('topic_id', topicId)
+    .maybeSingle()
+  if (noteError) throw noteError
+  if (!note) return { created: 0, skipped: true }
+
+  const { data: existing } = await supabaseAdmin
+    .from('flashcards')
+    .select('id')
+    .eq('user_id', userId)
+    .eq('topic_id', topicId)
+    .limit(1)
+  if ((existing ?? []).length > 0) return { created: 0, skipped: true }
+
+  const content = note.content as NotesContent
+  const cards = deriveFlashcards(content)
+  if (cards.length === 0) return { created: 0, skipped: false }
+
+  const dueTomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+  const saved = await supabaseAdmin
+    .from('flashcards')
+    .insert(
+      cards.map((card) => ({
+        user_id: userId,
+        topic_id: topicId,
+        document_id: documentId,
+        front: card.front,
+        back: card.back,
+        source_page: card.sourcePage,
+        source_kind: card.sourceKind,
+      })),
+    )
+    .select('id, front')
+  if (saved.error) throw saved.error
+
+  const flashcardRows = (saved.data ?? []) as { id: string; front: string }[]
+
+  await supabaseAdmin.from('review_items').insert(
+    flashcardRows.map((card) => ({
+      user_id: userId,
+      topic_id: topicId,
+      document_id: documentId,
+      flashcard_id: card.id,
+      question_id: null,
+      kind: 'flashcard',
+      ease: 2.5,
+      interval_days: 0,
+      repetitions: 0,
+      lapses: 0,
+      due_at: dueTomorrow,
+      last_rating: null,
+      last_reviewed_at: null,
+    })),
+  )
+
+  return { created: flashcardRows.length, skipped: false }
 }

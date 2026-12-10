@@ -19,6 +19,7 @@ export function TopicsCard() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
   const [dueByTopic, setDueByTopic] = useState<Record<string, number>>({})
+  const [newByTopic, setNewByTopic] = useState<Record<string, number>>({})
 
   const loadDueCounts = useCallback(async () => {
     try {
@@ -31,8 +32,23 @@ export function TopicsCard() {
     }
   }, [])
 
+  const loadNewCounts = useCallback(async () => {
+    try {
+      const { newCards } = await api.getReviewsNew(100)
+      const counts: Record<string, number> = {}
+      for (const item of (newCards ?? [])) {
+        const topicId = (item as { topicId?: string }).topicId
+        if (topicId) counts[topicId] = (counts[topicId] ?? 0) + 1
+      }
+      setNewByTopic(counts)
+    } catch {
+      // New card counts are a bonus; silence failures.
+    }
+  }, [])
+
   useEffect(() => {
     void loadDueCounts()
+    void loadNewCounts()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -148,6 +164,15 @@ export function TopicsCard() {
                         aria-label={`${dueByTopic[topic.id]} review${dueByTopic[topic.id] === 1 ? '' : 's'} due`}
                       >
                         <span className="topic-due-count">{dueByTopic[topic.id]}</span>
+                      </span>
+                    )}
+                    {newByTopic[topic.id] && (
+                      <span
+                        className="topic-new"
+                        title={`${newByTopic[topic.id]} new card${newByTopic[topic.id] === 1 ? '' : 's'}`}
+                        aria-label={`${newByTopic[topic.id]} new card${newByTopic[topic.id] === 1 ? '' : 's'}`}
+                      >
+                        <span className="topic-new-count">{newByTopic[topic.id]}</span>
                       </span>
                     )}
                     <ChevronRight

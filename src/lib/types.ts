@@ -313,6 +313,7 @@ export interface ReviewSummary {
   dueNow: number
   dueToday: number
   dueThisWeek: number
+  newCards: number
   perTopic: { topicId: string; topicName: string; due: number; retention: number | null }[]
   nextDue: string | null
   forecast14d: { date: string; due: number }[]

@@ -248,6 +248,18 @@ export const api = {
     })
   },
 
+  backfillFlashcards(documentId: string) {
+    return request<{ ok: boolean; created: number; topics: unknown[]; errors: unknown[] }>(
+      `/api/documents/${documentId}/flashcards/backfill`,
+      { method: 'POST' },
+    )
+  },
+
+  getReviewsNew(limit = 20) {
+    const query = `?limit=${encodeURIComponent(String(limit))}`
+    return request<{ newCards: unknown[] }>(`/api/reviews/new${query}`)
+  },
+
   createReviewQuiz(limit = 5) {
     return request<ReviewQuizOutput>('/api/reviews/quiz', {
       method: 'POST',

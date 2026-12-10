@@ -1,7 +1,9 @@
-import { ArrowRight, Check, Map, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { ArrowRight, Check, Clock, Map, Sparkles } from 'lucide-react'
 import { GlassPanel } from '../../components/GlassPanel'
 import { useApp } from '../../context/AppContext'
-import type { Recommendation, RecommendationType } from '../../lib/types'
+import { api } from '../../lib/api'
+import type { Recommendation, RecommendationType, ReviewSummary } from '../../lib/types'
 import { supabase } from '../../lib/supabase'
 
 const RECOMMENDATION_LABELS: Record<RecommendationType, string> = {
@@ -15,9 +17,26 @@ const RECOMMENDATION_LABELS: Record<RecommendationType, string> = {
 }
 
 export function RoadmapCard() {
-  const { roadmap, recommendations, refreshRoadmap, addToast, openPanel } = useApp()
+  const { roadmap, recommendations, refreshRoadmap, addToast, openPanel, userId } = useApp()
 
   const steps = (roadmap?.steps ?? []).filter((step) => !step.done).slice(0, 3)
+  const [summary, setSummary] = useState<ReviewSummary | null>(null)
+
+  const loadSummary = useCallback(async () => {
+    if (!userId) return
+    try {
+      setSummary(await api.getReviewsSummary())
+    } catch {
+      // Review summary is a bonus; silence failures.
+    }
+  }, [userId])
+
+  useEffect(() => {
+    if (userId) void loadSummary()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, loadSummary])
+
+  const reviewCount = (summary?.dueNow ?? 0) > 0 ? (summary?.dueNow ?? 0) : (summary?.newCards ?? 0)
 
   const openRecommendation = (recommendation: Recommendation) => {
     if (recommendation.target.panel === 'review') {
@@ -58,7 +77,18 @@ export function RoadmapCard() {
     <GlassPanel as="section" className="rail-card" aria-label="Roadmap">
       <div className="flex items-center justify-between">
         <h2 className="panel-title">Next steps</h2>
-        <Map size={15} strokeWidth={1.5} className="muted" />
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => openPanel('review')}
+            title={reviewCount > 0 ? `${reviewCount} card${reviewCount === 1 ? '' : 's'} to review` : 'No cards yet'}
+          >
+            <Clock size={13} strokeWidth={1.5} className="muted" />
+            <span className="text-[10px]">Review {reviewCount}</span>
+          </button>
+          <Map size={15} strokeWidth={1.5} className="muted" />
+        </div>
       </div>
 
       {recommendations.length > 0 && (
