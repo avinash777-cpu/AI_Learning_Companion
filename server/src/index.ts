@@ -8,7 +8,7 @@ import { ZodError } from 'zod'
 import { env } from './env'
 import { HttpError } from './lib/http'
 import { requireAuth } from './middleware/auth'
-import { rateLimit } from './lib/rate-limit'
+import { rateLimitPresets } from './lib/rate-limit'
 import { chatRouter } from './routes/chat'
 import { documentsRouter } from './routes/documents'
 import { attemptsRouter, misconceptionsRouter } from './routes/misconceptions'
@@ -20,24 +20,61 @@ import { topicsRouter } from './routes/topics'
 import { examsRouter } from './routes/exams'
 
 const app = express()
+const isProduction = env.NODE_ENV === 'production'
 
 app.disable('x-powered-by')
-app.use(helmet({ crossOriginResourcePolicy: false }))
 app.use(compression())
+
+const supabaseUrl = new URL(env.SUPABASE_URL)
+const supabaseOrigin = `${supabaseUrl.protocol}//${supabaseUrl.hostname}`
 
 const allowedOrigins = env.CLIENT_ORIGIN.split(',')
   .map((origin) => origin.trim())
   .filter(Boolean)
 
+// Fail closed: only configured origins are allowed. In development the
+// default CLIENT_ORIGIN is http://localhost:5173; in production an origin
+// must be configured, otherwise cross-browser requests are rejected.
+const corsOrigin = allowedOrigins.length > 0 ? allowedOrigins : isProduction ? false : 'http://localhost:5173'
+
+app.use(
+  helmet({
+    crossOriginResourcePolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+        objectSrc: ["'none'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:'],
+        fontSrc: ["'self'", 'https://db.onlinewebfonts.com'],
+        connectSrc: [
+          "'self'",
+          supabaseOrigin,
+          `${supabaseOrigin.replace('https:', 'wss:')}`,
+        ],
+        upgradeInsecureRequests: [],
+      },
+    },
+    hsts: isProduction
+      ? { maxAge: 31536000, includeSubDomains: true, preload: true }
+      : false,
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  }),
+)
+app.use(express.json({ limit: '1mb' }))
+
 app.use(
   cors({
-    origin: allowedOrigins.length > 0 ? allowedOrigins : true,
+    origin: corsOrigin,
     credentials: false,
     methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Authorization', 'Content-Type'],
   }),
 )
-app.use(express.json({ limit: '1mb' }))
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'ai-assistant' })
@@ -60,14 +97,14 @@ if (process.env.NODE_ENV === 'production') {
   )
 }
 
-app.use('/api/documents', rateLimit(10, 60_000), requireAuth, documentsRouter)
-app.use('/api/chat', rateLimit(30, 60_000), requireAuth, chatRouter)
-app.use('/api/quizzes', rateLimit(20, 60_000), requireAuth, quizzesRouter)
+app.use('/api/documents', requireAuth, rateLimitPresets.documents(), documentsRouter)
+app.use('/api/chat', requireAuth, rateLimitPresets.chat(), chatRouter)
+app.use('/api/quizzes', requireAuth, rateLimitPresets.quizzes(), quizzesRouter)
 app.use('/api/attempts', requireAuth, attemptsRouter)
 app.use('/api/misconceptions', requireAuth, misconceptionsRouter)
-app.use('/api/exams', rateLimit(10, 60_000), requireAuth, examsRouter)
+app.use('/api/exams', requireAuth, rateLimitPresets.exams(), examsRouter)
 app.use('/api/roadmap', requireAuth, roadmapRouter)
-app.use('/api/topics', rateLimit(20, 60_000), requireAuth, topicsRouter)
+app.use('/api/topics', requireAuth, rateLimitPresets.topics(), topicsRouter)
 app.use('/api/reviews', requireAuth, reviewsRouter)
 app.use('/api/recommendations', requireAuth, recommendationsRouter)
 
@@ -91,9 +128,14 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     return
   }
 
-  const message = error instanceof Error ? error.message : 'Unexpected server error.'
   console.error('[server]', error)
-  res.status(500).json({ error: message })
+  res.status(500).json({
+    error: isProduction
+      ? 'Unexpected server error.'
+      : error instanceof Error
+        ? error.message
+        : 'Unexpected server error.',
+  })
 })
 
 const server = app.listen(env.PORT, () => {
