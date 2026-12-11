@@ -8,6 +8,7 @@ import { ZodError } from 'zod'
 import { env } from './env'
 import { HttpError } from './lib/http'
 import { requireAuth } from './middleware/auth'
+import { rateLimit } from './lib/rate-limit'
 import { chatRouter } from './routes/chat'
 import { documentsRouter } from './routes/documents'
 import { attemptsRouter, misconceptionsRouter } from './routes/misconceptions'
@@ -59,14 +60,14 @@ if (process.env.NODE_ENV === 'production') {
   )
 }
 
-app.use('/api/documents', requireAuth, documentsRouter)
-app.use('/api/chat', requireAuth, chatRouter)
-app.use('/api/quizzes', requireAuth, quizzesRouter)
+app.use('/api/documents', rateLimit(10, 60_000), requireAuth, documentsRouter)
+app.use('/api/chat', rateLimit(30, 60_000), requireAuth, chatRouter)
+app.use('/api/quizzes', rateLimit(20, 60_000), requireAuth, quizzesRouter)
 app.use('/api/attempts', requireAuth, attemptsRouter)
 app.use('/api/misconceptions', requireAuth, misconceptionsRouter)
-app.use('/api/exams', requireAuth, examsRouter)
+app.use('/api/exams', rateLimit(10, 60_000), requireAuth, examsRouter)
 app.use('/api/roadmap', requireAuth, roadmapRouter)
-app.use('/api/topics', requireAuth, topicsRouter)
+app.use('/api/topics', rateLimit(20, 60_000), requireAuth, topicsRouter)
 app.use('/api/reviews', requireAuth, reviewsRouter)
 app.use('/api/recommendations', requireAuth, recommendationsRouter)
 
