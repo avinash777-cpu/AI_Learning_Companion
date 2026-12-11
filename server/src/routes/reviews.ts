@@ -113,9 +113,6 @@ reviewsRouter.get(
       let back: string | null = null
       let questionText: string | null = null
       let options: string[] | null = null
-      let correctIndex: number | null = null
-      let referenceAnswer: string | null = null
-      let explanation: string | null = null
       let sourcePage: number | null = null
 
       if (item.kind === 'flashcard' && flashcard) {
@@ -123,11 +120,10 @@ reviewsRouter.get(
         back = flashcard.back ?? null
         sourcePage = flashcard.source_page ?? null
       } else if (item.kind === 'question' && question) {
+        // Correct answers and explanations are never sent before the learner
+        // answers. They are revealed only after rating/submit.
         questionText = question.question ?? null
         options = question.options ?? null
-        correctIndex = question.correct_index ?? null
-        referenceAnswer = question.reference_answer ?? null
-        explanation = question.explanation ?? null
         sourcePage = question.source_page ?? null
       }
 
@@ -147,9 +143,6 @@ reviewsRouter.get(
         back,
         question: questionText,
         options,
-        correctIndex,
-        referenceAnswer,
-        explanation,
         sourcePage,
       }
     })
@@ -313,9 +306,6 @@ reviewsRouter.get(
         back: flashcard?.back ?? null,
         question: null,
         options: null,
-        correctIndex: null,
-        referenceAnswer: null,
-        explanation: null,
         sourcePage: flashcard?.source_page ?? null,
         sourceKind: flashcard?.source_kind ?? null,
         dueAt: item.due_at,
@@ -605,9 +595,6 @@ reviewsRouter.post(
           kind: 'question',
           question: q.question,
           options: q.options ?? null,
-          correctIndex: q.correct_index ?? null,
-          referenceAnswer: q.reference_answer ?? '',
-          explanation: q.explanation ?? '',
           sourcePage: q.source_page ?? null,
           topicId: s.topicId,
           topicName: topicNames.get(s.topicId) ?? 'Topic',
@@ -638,9 +625,6 @@ reviewsRouter.post(
           kind: item.kind,
           question: item.question,
           options: item.options,
-          correctIndex: item.correctIndex,
-          referenceAnswer: item.referenceAnswer,
-          explanation: item.explanation,
           sourcePage: item.sourcePage,
           topicId: item.topicId,
           topicName: item.topicName,

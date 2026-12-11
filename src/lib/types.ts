@@ -305,9 +305,9 @@ export interface DueItem extends ReviewItem {
   back: string | null
   question: string | null
   options: string[] | null
-  correctIndex: number | null
-  referenceAnswer: string | null
-  explanation: string | null
+  correctIndex?: number | null
+  referenceAnswer?: string | null
+  explanation?: string | null
   sourcePage: number | null
 }
 
@@ -345,9 +345,9 @@ export interface ReviewQuizItem {
   kind: 'question'
   question: string
   options: string[] | null
-  correctIndex: number | null
-  referenceAnswer: string
-  explanation: string
+  correctIndex?: number | null
+  referenceAnswer?: string | null
+  explanation?: string | null
   sourcePage: number | null
   topicId: string
   topicName: string
