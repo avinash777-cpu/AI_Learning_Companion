@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { useApp } from '../context/AppContext'
 import { panelLoaders } from '../lib/panelLoaders'
+import { PanelErrorBoundary } from './PanelErrorBoundary'
 
 const ChatPanel = lazy(panelLoaders.ask)
 const DashboardPanel = lazy(panelLoaders.dashboard)
@@ -54,5 +55,11 @@ export function PanelHost() {
       <DashboardPanel />
     )
 
-  return <Suspense fallback={<LoadingPanel />}>{content}</Suspense>
+  const side: 'left' | 'right' = panel === 'review' ? 'left' : 'right'
+
+  return (
+    <PanelErrorBoundary side={side} title={panel}>
+      <Suspense fallback={<LoadingPanel />}>{content}</Suspense>
+    </PanelErrorBoundary>
+  )
 }

@@ -285,8 +285,73 @@ export const api = {
     })
   },
 
-  startExam(planId: string) {
-    return request<{ attemptId: string; deadlineAt: string; questionCount: number; questions: any[] }>(`/api/exams/${planId}/start`, { method: 'POST' })
+  async startExam(planId: string): Promise<{
+    attemptId: string
+    deadlineAt: string
+    questionCount: number
+    questions: any[]
+  }> {
+    // The server streams the exam as Server-Sent Events so the client can render
+    // questions as soon as they are ready. Parse the stream instead of expecting JSON.
+    const headers = await authHeaders()
+    const response = await fetch(`${BASE}/api/exams/${planId}/start`, {
+      method: 'POST',
+      headers,
+    })
+    if (!response.ok || !response.body) {
+      throw new Error(await errorMessage(response))
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    const questions: any[] = []
+    let result: { attemptId: string; deadlineAt: string; questionCount: number } | null = null
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const events = buffer.split('\n\n')
+        buffer = events.pop() ?? ''
+        for (const event of events) {
+          const line = event.split('\n').find((l) => l.startsWith('data:'))
+          if (!line) continue
+          const payload = line.slice(5).trim()
+          if (!payload || payload === '[DONE]') continue
+          try {
+            const parsed = JSON.parse(payload) as {
+              type?: string
+              question?: any
+              attemptId?: string
+              deadlineAt?: string
+              questionCount?: number
+              message?: string
+            }
+            if (parsed.type === 'question' && parsed.question) {
+              questions.push(parsed.question)
+            } else if (parsed.type === 'done' && parsed.attemptId && parsed.deadlineAt) {
+              result = {
+                attemptId: parsed.attemptId,
+                deadlineAt: parsed.deadlineAt,
+                questionCount: parsed.questionCount ?? questions.length,
+              }
+            } else if (parsed.type === 'error') {
+              throw new Error(parsed.message ?? 'Could not start exam.')
+            }
+          } catch (error) {
+            if (error instanceof SyntaxError) continue
+            throw error
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock()
+    }
+
+    if (!result) throw new Error('The exam did not start. Please try again.')
+    return { ...result, questions }
   },
 
   saveExamAnswer(attemptId: string, body: { questionRef: string; answer: string; timeSpentSeconds?: number | null }) {

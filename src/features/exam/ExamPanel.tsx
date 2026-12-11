@@ -139,18 +139,18 @@ export function ExamPanel() {
         if (a.answer) savedAnswers[a.questionRef] = a.answer
       }
       setAnswers(savedAnswers)
-      startTimer()
+      startTimer(attempt.deadlineAt ?? '')
     } catch (err) {
       setError((err as Error).message || 'Could not resume exam.')
     }
   }
 
-  const startTimer = () => {
+  const startTimer = (deadline: string | null = deadlineAt) => {
     if (timerRef.current) clearInterval(timerRef.current)
-    if (!deadlineAt) return
-    setTimeLeftMs(remainingMs(deadlineAt))
+    if (!deadline) return
+    setTimeLeftMs(remainingMs(deadline))
     timerRef.current = setInterval(() => {
-      const ms = remainingMs(deadlineAt!)
+      const ms = remainingMs(deadline)
       setTimeLeftMs(ms)
       if (ms <= 0) {
         clearInterval(timerRef.current!)
@@ -200,8 +200,22 @@ export function ExamPanel() {
         durationMinutes: plan.durationMinutes,
         difficulty: plan.difficulty,
       })
-      setPlan(p)
-      setTimeline(tl)
+      if (!p?.id) {
+        throw new Error('The plan was created without an id. Please try again.')
+      }
+      // Keep the client-shaped plan (camelCase) intact; the API row uses snake_case
+      // fields and replacing the whole object would break the render on create.
+      setPlan((prev) => ({
+        ...prev,
+        title: p.title ?? prev.title,
+        examDate: p.exam_date ?? prev.examDate,
+        prepHoursPerWeek: p.prep_hours_per_week ?? prev.prepHoursPerWeek,
+        documentIds: Array.isArray(p.document_ids) ? p.document_ids : prev.documentIds,
+        topicIds: Array.isArray(p.topic_ids) ? p.topic_ids : prev.topicIds,
+        questionCount: p.question_count ?? prev.questionCount,
+        durationMinutes: p.duration_minutes ?? prev.durationMinutes,
+      }))
+      setTimeline(tl ?? null)
       setCreatedPlanId(p.id)
       setPhase('confirm')
     } catch (err) {
@@ -220,12 +234,13 @@ export function ExamPanel() {
     setError(null)
     try {
       const { attemptId: aid, deadlineAt: da, questions: qs } = await api.startExam(createdPlanId)
+      if (!aid || !da) throw new Error('The exam did not start. Please try again.')
       setAttemptId(aid)
       setDeadlineAt(da)
-      setQuestions(qs)
+      setQuestions(Array.isArray(qs) ? qs : [])
       localStorage.setItem('exam-attempt', JSON.stringify({ attemptId: aid, deadlineAt: da }))
       setPhase('exam')
-      startTimer()
+      startTimer(da)
     } catch (err) {
       setError((err as Error).message || 'Could not start exam.')
     } finally {
@@ -468,24 +483,24 @@ export function ExamPanel() {
               <p className="tiny uppercase tracking-wide muted">Study timeline</p>
               <div className="mt-2 flex flex-col gap-1 text-xs">
                 <span>
-                  Days left: <span className="font-medium">{timeline.daysLeft}</span>&nbsp;·&nbsp;
-                  Hours available: <span className="font-medium">{timeline.hoursAvailable}</span>&nbsp;·&nbsp;
+                  Days left: <span className="font-medium">{timeline.daysLeft ?? 0}</span>&nbsp;·&nbsp;
+                  Hours available: <span className="font-medium">{timeline.hoursAvailable ?? 0}</span>&nbsp;·&nbsp;
                   {timeline.enoughTime ? 'Enough time' : <span style={{ color: 'var(--weak)' }}>Not enough time</span>}
                 </span>
-                <span>Est. hours needed: <span className="font-medium">{timeline.hoursNeeded}</span></span>
+                <span>Est. hours needed: <span className="font-medium">{timeline.hoursNeeded ?? 0}</span></span>
               </div>
-              {timeline.perTopic.length > 0 && (
+              {Array.isArray(timeline.perTopic) && timeline.perTopic.length > 0 && (
                 <div className="mt-2">
                   <p className="tiny uppercase tracking-wide muted">Per-topic revision split</p>
                   <div className="mt-1 flex flex-col gap-1">
                     {timeline.perTopic.map((t: any) => (
-                      <div key={t.topicId} className="flex items-center gap-2 text-[10px]">
+                      <div key={t.topicId} className="flex items-center gap-2 text-xs">
                         <span className="flex-1 truncate">{t.topicName}</span>
                         <span className="w-16">
                           <div className="bg-white/10 rounded-full h-2">
                             <div
                               className="bg-amber rounded-full h-2"
-                              style={{ width: `${Math.min(100, Math.round((t.hours / Math.max(1, timeline.hoursAvailable)) * 100))}%` }}
+                              style={{ width: `${Math.min(100, Math.round((t.hours / Math.max(1, timeline.hoursAvailable ?? 1)) * 100))}%` }}
                             />
                           </div>
                         </span>
@@ -496,12 +511,12 @@ export function ExamPanel() {
                 </div>
               )}
               {!timeline.enoughTime && (
-                <p className="mt-2 text-[10px]" style={{ color: 'var(--weak)' }}>
+                <p className="mt-2 text-xs" style={{ color: 'var(--weak)' }}>
                   Not enough time at your selected prep hours — consider more hours per week or an earlier exam date.
                 </p>
               )}
-              {timeline.dueReviewItems > 0 && (
-                <p className="mt-1 text-[10px] muted">{timeline.dueReviewItems} review item{timeline.dueReviewItems === 1 ? '' : 's'} due in the syllabus.</p>
+              {(timeline.dueReviewItems ?? 0) > 0 && (
+                <p className="mt-1 text-xs muted">{timeline.dueReviewItems} review item{timeline.dueReviewItems === 1 ? '' : 's'} due in the syllabus.</p>
               )}
             </div>
           )}
@@ -690,7 +705,7 @@ export function ExamPanel() {
               <div>
                 <p className="tiny uppercase tracking-wide muted">Score</p>
                 <p className="mt-1 text-4xl font-medium" style={{ fontFamily: 'var(--font-heading)' }}>
-                  {percent(report.percentage)}
+                  {percent(report.percentage ?? 0)}
                 </p>
                 <p className="tiny muted mt-1">
                   {report.total} of {report.maxScore} &nbsp;·&nbsp; {formatTime(report.timeUsedSeconds)} of{' '}
@@ -698,12 +713,12 @@ export function ExamPanel() {
                 </p>
               </div>
               <span className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full" style={{
-                background: report.percentage >= 0.75 ? 'rgba(127,214,176,.2)' : report.percentage >= 0.5 ? 'rgba(246,181,109,.2)' : 'rgba(239,123,123,.2)',
-                color: report.percentage >= 0.75 ? 'var(--strong)' : report.percentage >= 0.5 ? 'var(--amber)' : 'var(--weak)',
+                background: (report.percentage ?? 0) >= 0.75 ? 'rgba(127,214,176,.2)' : (report.percentage ?? 0) >= 0.5 ? 'rgba(246,181,109,.2)' : 'rgba(239,123,123,.2)',
+                color: (report.percentage ?? 0) >= 0.75 ? 'var(--strong)' : (report.percentage ?? 0) >= 0.5 ? 'var(--amber)' : 'var(--weak)',
               }}>
-                {report.percentage >= 0.75 ? (
+                {(report.percentage ?? 0) >= 0.75 ? (
                   <Check size={16} strokeWidth={2} />
-                ) : report.percentage >= 0.5 ? (
+                ) : (report.percentage ?? 0) >= 0.5 ? (
                   <AlertTriangle size={16} strokeWidth={1.5} />
                 ) : (
                   <X size={16} strokeWidth={2} />
@@ -721,7 +736,7 @@ export function ExamPanel() {
             <div className="glass-soft p-3">
               <p className="tiny uppercase tracking-wide muted">By topic</p>
               <div className="mt-2 flex flex-col gap-1.5">
-                {report.perTopic.map((t: any) => (
+                {(report.perTopic ?? []).map((t: any) => (
                   <div key={t.topicId} className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-xs">{t.topicName}</span>
                     <span className="text-[10px] muted">{Math.round(t.percentage * 100)}%</span>
@@ -740,7 +755,7 @@ export function ExamPanel() {
             <div className="glass-soft p-3">
               <p className="tiny uppercase tracking-wide muted">By difficulty</p>
               <div className="mt-2 flex flex-col gap-1.5">
-                {report.perDifficulty.map((d: any) => (
+                {(report.perDifficulty ?? []).map((d: any) => (
                   <div key={d.level} className="flex items-center gap-2 text-[10px]">
                     <span>Level {d.level}</span>
                     <span className="text-[10px] muted">{Math.round(d.accuracy * 100)}%</span>
@@ -751,11 +766,11 @@ export function ExamPanel() {
             </div>
           </div>
 
-          {report.weakSections.length > 0 && (
+          {(report.weakSections?.length ?? 0) > 0 && (
             <div className="glass-soft p-3">
               <p className="tiny uppercase tracking-wide muted">Weak sections (below 50%)</p>
               <ul className="mt-2 flex flex-col gap-1 text-[10px]">
-                {report.weakSections.map((w: any) => (
+                {(report.weakSections ?? []).map((w: any) => (
                   <li key={w.topicId} className="flex justify-between">
                     <span>{w.topicName}</span>
                     <span style={{ color: 'var(--weak)' }}>{Math.round(w.percentage * 100)}%</span>
@@ -765,11 +780,11 @@ export function ExamPanel() {
             </div>
           )}
 
-          {report.reviseList.length > 0 && (
+          {(report.reviseList?.length ?? 0) > 0 && (
             <div className="glass-soft p-3">
               <p className="tiny uppercase tracking-wide muted">Revise before your exam</p>
               <ul className="mt-2 flex flex-col gap-1.5">
-                {report.reviseList.map((r: any) => (
+                {(report.reviseList ?? []).map((r: any) => (
                   <li key={r.topicId} className="flex items-center gap-2 text-[10px]">
                     <span className="flex-1 truncate">{r.topicName}</span>
                     <span className="text-[10px] muted">{Math.round(r.percentage * 100)}%</span>
@@ -785,7 +800,7 @@ export function ExamPanel() {
           <div className="glass-soft p-3">
             <p className="tiny uppercase tracking-wide muted">Question review</p>
             <div className="mt-2 flex flex-col gap-2 max-h-[40vh] overflow-y-auto pr-2">
-              {[...report.questionReview]
+              {[...(report.questionReview ?? [])]
                 .sort((a: any, b: any) => Number(a.correct) - Number(b.correct))
                 .map((q: any) => (
                   <details key={q.questionRef} className="glass-soft px-3 py-2 border-b border-white/5">
