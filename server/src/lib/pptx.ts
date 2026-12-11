@@ -1,4 +1,5 @@
 import JSZip from 'jszip'
+import { HttpError } from './http'
 
 export interface PptxSlide {
   page: number
@@ -49,8 +50,25 @@ function extractTextFromNotesXml(xml: string): string {
  * Returns one entry per slide that has text, including speaker notes.
  * Throws if the whole presentation has no selectable text.
  */
+// Decompression ceilings so a small ZIP cannot expand into gigabytes in memory.
+const MAX_PPTX_UNCOMPRESSED_FILE = 5 * 1024 * 1024
+const MAX_PPTX_UNCOMPRESSED_TOTAL = 25 * 1024 * 1024
+
 export async function extractPptxSlides(buffer: Buffer): Promise<PptxSlide[]> {
   const zip = await JSZip.loadAsync(buffer)
+
+  let uncompressedTotal = 0
+  for (const [, file] of Object.entries(zip.files)) {
+    if (file.dir) continue
+    const size = (file as { uncompressedSize?: number }).uncompressedSize ?? 0
+    uncompressedTotal += size
+    if (size > MAX_PPTX_UNCOMPRESSED_FILE) {
+      throw new HttpError(400, 'Presentation is too large to process safely.')
+    }
+  }
+  if (uncompressedTotal > MAX_PPTX_UNCOMPRESSED_TOTAL) {
+    throw new HttpError(400, 'Presentation is too large to process safely.')
+  }
 
   // Collect notes slides by number
   const notesMap = new Map<number, string>()
