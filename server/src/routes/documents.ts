@@ -107,6 +107,20 @@ documentsRouter.post(
       const docTypeFromName = document.name.toLowerCase().endsWith('.pptx') ? 'pptx' : 'pdf'
       const detectedType = detectDocumentType(buffer)
 
+      // Allowlist by extension AND magic bytes: the extension must match the
+      // detected type, and only .pdf/.pptx names are accepted at all.
+      const name = document.name.toLowerCase()
+      if (
+        (name.endsWith('.pdf') && detectedType !== 'pdf') ||
+        (name.endsWith('.pptx') && detectedType !== 'pptx') ||
+        (!name.endsWith('.pdf') && !name.endsWith('.pptx'))
+      ) {
+        throw new HttpError(
+          400,
+          'Unsupported file. Upload a PDF or PowerPoint (.pptx).',
+        )
+      }
+
       let pages: PdfPage[]
 
       if (detectedType === 'ppt') {

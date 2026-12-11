@@ -44,6 +44,9 @@ Browser (React/Vite)  <-->  Vite dev server (:5173)  <--proxy /api-->  Express A
 2. Copy the environment examples and fill in your keys:
    `cp .env.example .env` and `cp server/.env.example server/.env`
    You need a Supabase project (URL + anon key + service role key) and an NVIDIA NIM API key.
+   - `.env` (root) holds client-safe values only: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`, `VITE_MAX_UPLOAD_MB`.
+   - `server/.env` holds server-only secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `LLM_API_KEY`, plus optional `CLIENT_ORIGIN`, `MAX_UPLOAD_MB`, `PORT`, rate-limit overrides (`RATE_LIMIT_*_PER_MIN`), and embedding settings.
+   Neither `.env` is tracked by git; do not commit them.
 3. Run the Supabase migrations in `supabase/migrations/*.sql` **in order** (file name order) in the Supabase SQL Editor.
 4. Install dependencies: `npm install` (root) and `npm install` (in `server/`).
 5. Start development: `npm run dev` (runs Vite on :5173 and the API on :8787 concurrently).
@@ -65,11 +68,13 @@ Browser (React/Vite)  <-->  Vite dev server (:5173)  <--proxy /api-->  Express A
 
 ## Security
 
-- Every API route (except `/api/health`) requires a valid Supabase access token.
+- Every API route (except `/api/health`) requires a valid Supabase access token, verified server-side; client-sent user ids are never trusted.
 - Every id-based route filters by the authenticated user (`auth.uid()`); another user gets `404`.
-- Correct answers are never sent to the client before submit (quizzes/exams strip them); they are returned only after submit/diagnose/reveal.
-- RLS is enabled on all 18 database tables.
-- LLM-heavy routes are rate limited per user (429 with `Retry-After`).
+- Correct answers are never sent to the client before submit (quizzes, exams, and review panels strip them); they are returned only after submit/diagnose/reveal.
+- RLS is enabled on all 18 database tables with `auth.uid() = user_id` policies; the `documents` storage bucket is private with per-user folder scoping.
+- LLM-heavy routes are rate limited per user (429 with `Retry-After`); limits are env-configurable via `RATE_LIMIT_*_PER_MIN`.
+- CORS is fail-closed: only origins listed in `CLIENT_ORIGIN` are allowed (dev default `http://localhost:5173`; production must configure the exact frontend origin).
+- Security headers: CSP without `unsafe-eval`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, referrer policy, HSTS in production.
 - No secrets are bundled into the client (the `nvapi` key and `sb_secret` key are server-only).
 
 Built by Marumudi Avinash

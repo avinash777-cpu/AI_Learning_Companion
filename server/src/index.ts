@@ -141,6 +141,15 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 const server = app.listen(env.PORT, () => {
   console.log(`[server] AI Assistant API listening on http://localhost:${env.PORT}`)
 })
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[server] port ${env.PORT} is already in use`)
+  } else {
+    console.error('[server]', err)
+  }
+})
 
 server.keepAliveTimeout = 65_000
 server.headersTimeout = 66_000
+
+export { app, server }

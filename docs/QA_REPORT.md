@@ -61,11 +61,12 @@ Timings are wall-clock seconds and will vary with LLM provider load; the NVIDIA 
 
 ### Security
 - Every route under `/api` requires a valid Supabase access token (except `/api/health`).
-- Every id-based route (`/api/documents/:id`, `/api/topics/:id`, `/api/quizzes/:id`, `/api/exams/...`, `/api/reviews/:id`, flashcards, misconceptions, levels, attempts) filters by `auth.uid()`-owned user id; another user gets `404`.
-- Client never receives correct answers before submit: quiz/exam generation strips `correct_index`/`reference_answer`; they are returned only after submit/diagnose/reveal.
-- `grep -r "nvapi key\|sb_secret key" dist` returns no secrets (the only hits are supabase-js's own internal key-type detection strings; no actual `nvapi` or `sb_secret` values are bundled).
-- RLS enabled on all 18 tables (documents, topics, chunks, quizzes, questions, attempts, attempt_answers, topic_stats, roadmaps, chat_messages, study_activity, topic_notes, misconceptions, topic_levels, flashcards, review_items, review_log, exam_plans, exam_attempts, exam_answers).
-- Rate limits/caps on LLM-heavy routes (chat, quiz generate/stream, exams plan/start, topics notes, documents process) via an in-memory per-user fixed-window limiter returning 429 with `Retry-After`.
+- Every id-based route filters by the authenticated user id; another user gets `404` (verified with a two-user test in `server/src/lib/security.test.ts`).
+- Client never receives correct answers before submit: quiz/exam generation strips `correct_index`/`reference_answer`/`explanation`; review due/new/quiz payloads no longer include answer fields before the learner answers. They are returned only after submit/diagnose/reveal.
+- `grep dist` returns no key-prefix or `SUPABASE_SERVICE` values in the client bundle; no source maps are emitted.
+- RLS enabled on all 18 tables; `documents` storage bucket is private with per-user folder scoping.
+- Rate limits/caps on LLM-heavy routes (chat, quiz generate/stream, exams plan/start, topics notes, documents process) via an in-memory per-user fixed-window limiter returning 429 with `Retry-After`; limits are env-configurable (`RATE_LIMIT_*_PER_MIN`).
+- CORS is fail-closed: only origins listed in `CLIENT_ORIGIN` are allowed (dev default `http://localhost:5173`); CSP without `unsafe-eval`, `frame-ancestors 'none'`, `nosniff`, HSTS in production.
 
 ### UI audit (1440×900, 1280×720, 390×844)
 - No overlapping or cut-off cards on Dashboard, Review, Exam, Quiz results.

@@ -524,14 +524,14 @@ reviewsRouter.post(
 
     const { data: dueItems, error: dueError } = await supabaseAdmin
       .from('review_items')
-      .select('id, question_id, topic_id')
+      .select('id, question_id, topic_id, document_id')
       .eq('user_id', userId)
       .eq('kind', 'question')
       .lte('due_at', now)
       .order('due_at', { ascending: true })
     if (dueError) throw new HttpError(500, dueError.message)
 
-    const dueQuestionItems = (dueItems ?? []) as { id: string; question_id: string | null; topic_id: string }[]
+    const dueQuestionItems = (dueItems ?? []) as { id: string; question_id: string | null; topic_id: string; document_id: string | null }[]
 
     const dueTopicIds = Array.from(new Set(dueQuestionItems.map((i) => i.topic_id)))
     let bankCandidates: { id: string; topic_id: string }[] = []
@@ -547,16 +547,16 @@ reviewsRouter.post(
       bankCandidates = (bankRows ?? []).map((b: any) => ({ id: b.id, topic_id: b.topic_id }))
     }
 
-    const selected: { reviewItemId: string | null; questionId: string; topicId: string }[] = []
+    const selected: { reviewItemId: string | null; questionId: string; topicId: string; documentId: string | null }[] = []
     for (const item of dueQuestionItems) {
       if (item.question_id && selected.length < quizLimit) {
-        selected.push({ reviewItemId: item.id, questionId: item.question_id, topicId: item.topic_id })
+        selected.push({ reviewItemId: item.id, questionId: item.question_id, topicId: item.topic_id, documentId: item.document_id })
       }
     }
     for (const cand of bankCandidates) {
       if (selected.length >= quizLimit) break
       if (selected.some((s) => s.questionId === cand.id)) continue
-      selected.push({ reviewItemId: null, questionId: cand.id, topicId: cand.topic_id })
+      selected.push({ reviewItemId: null, questionId: cand.id, topicId: cand.topic_id, documentId: null })
     }
 
     if (selected.length === 0) {
@@ -608,7 +608,7 @@ reviewsRouter.post(
       .from('quizzes')
       .insert({
         user_id: userId,
-        document_id: null,
+        document_id: selected[0]?.documentId ?? null,
         topic_id: null,
         difficulty: 'medium',
       })

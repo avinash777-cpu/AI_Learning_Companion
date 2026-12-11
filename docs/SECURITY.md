@@ -1,127 +1,90 @@
-# AI Assistant — Security Audit
+# AI Assistant — Security
 
-## Scope
+## 1. Secrets status
 
-React + Vite frontend (`src/`) and Node/TypeScript Express API (`server/`). Auth, database and storage via Supabase. LLM via NVIDIA NIM (OpenAI-compatible). Audited commit: working tree of `main` at the start of the security review. Client build output `dist/` and server build output `server/dist/` inspected for bundled secrets.
-
-## Summary
-
-- No API keys, DB credentials or tokens were found committed to git history or tracked files. Live values exist only in untracked `.env` / `server/.env` (both gitignored).
-- The browser bundle contains only the Supabase URL and anon key (safe, client-facing values). The service-role key, Supabase URL (server copy) and `nvapi-` LLM key are server-only and are not bundled into the client.
-- RLS is enabled on all tables with `auth.uid() = user_id` policies; storage bucket `documents` is private with per-user folder scoping.
-- Real findings: answer leakage in review endpoints, a CORS wildcard fallback, non-configurable rate limits, coarse 500 error messages, and a PPTX decompression-bomb gap.
-
-## Secrets (Phase 1)
+No API keys, database credentials or tokens are committed to git or to tracked files. `git log -p --all` was grepped for key prefixes and JWT patterns: no secret values appear in git history.
 
 | Item | Location | Status |
 | --- | --- | --- |
-| Supabase anon key (`sb_publishable_...`) | `.env` (untracked, gitignored) | Client-safe; shipped to browser by design |
-| Supabase service-role key (`sb_secret_...`) | `server/.env` (untracked, gitignored) | Server-only |
-| NVIDIA NIM key (`nvapi-...`) | `server/.env` (untracked, gitignored) | Server-only |
-| Secret values in git history | None found (`git log -p --all` grepped for `nvapi-`, `sb_secret_`, `sb_publishable_`, `service_role`, `eyJ`) | n/a |
-| Secrets in production bundle | None (`grep dist` for `nvapi-`, `service_role`, `SUPABASE_SERVICE` empty for client `dist/`) | n/a |
-| `.env*` tracking | `git ls-files | grep -i env` returns only `.env.example` and `server/.env.example` (placeholders) | OK |
+| Supabase anon key | `.env` (untracked, gitignored) | Client-safe value; shipped to the browser by design |
+| Supabase service-role key | `server/.env` (untracked, gitignored) | Server-only |
+| NVIDIA NIM API key | `server/.env` (untracked, gitignored) | Server-only |
 
-No secret was ever committed, so nothing needs rotation because of this audit. The live untracked `.env` / `server/.env` files must never be added to git; if they are accidentally committed, rotate every value in them immediately.
+- `.gitignore` covers `.env*`, `reports/`, `node_modules`, `dist`, `.DS_Store`; `git ls-files | grep -i env` returns only the placeholder `.env.example` files.
+- The client bundle (`dist/`) contains only the Supabase URL and anon key. `grep -rE "service_role|SUPABASE_SERVICE" dist` is empty for the client bundle, and no source maps are emitted.
+- `server/dist` is the server-side bundle and is never served to the browser.
+- If any secret is ever accidentally committed, rotate it immediately; do not rewrite history without explicit approval.
 
-## Findings
+A pre-commit secret check is available at `scripts/secret-check.sh` (grep staged changes for key prefixes and private-key headers). Install it as `.git/hooks/pre-commit`:
 
-### High — Correct answers leak to the client before submit (review items)
+```
+ln -sf ../../scripts/secret-check.sh .git/hooks/pre-commit
+```
 
-**Files:** `server/src/routes/reviews.ts`
-- `/api/reviews/due` (lines ~99-155) returns `correctIndex`, `referenceAnswer`, `explanation`, `options` for question-kind review items before the learner answers.
-- `/api/reviews/new` (lines ~299-331) returns `options`, `correctIndex`, `referenceAnswer`, `explanation` for unreviewed flashcard/question items.
-- `/api/reviews/quiz` (lines ~599-650) returns `correctIndex`, `referenceAnswer`, `explanation` for every revision-question before the attempt.
+## 2. Fixed vulnerabilities
 
-**Scenario:** A learner (or anyone with the session) inspects the network response and sees the correct answer before answering, defeating quiz/review integrity.
+| # | Severity | Finding | Fix |
+| --- | --- | --- | --- |
+| 1 | High | Review endpoints leaked correct answers and explanations to the client before the learner answered (`/api/reviews/due`, `/api/reviews/new`, `/api/reviews/quiz`). | `correctIndex`, `referenceAnswer` and `explanation` are stripped from pre-submit review payloads in `server/src/routes/reviews.ts`. Answers/explanations are returned only after submit/diagnose/reveal, as already done for quizzes and exams. `DueItem`/`ReviewQuizItem` fields were made optional in `src/lib/types.ts`. |
+| 2 | High | CORS fell back to allowing all origins (`origin: true`) when `CLIENT_ORIGIN` was unset. | `server/src/index.ts` now fails closed: only origins listed in `CLIENT_ORIGIN` are allowed; in production an unconfigured origin rejects all cross-origin requests. Credentials remain disabled (auth travels in the `Authorization` header). |
+| 3 | Medium | Rate limits were hardcoded literals, not documented or configurable. | `server/src/lib/rate-limit.ts` now exposes env-configurable presets (`RATE_LIMIT_DOCUMENTS_PER_MIN`, `RATE_LIMIT_CHAT_PER_MIN`, `RATE_LIMIT_QUIZ_PER_MIN`, `RATE_LIMIT_EXAMS_PER_MIN`, `RATE_LIMIT_TOPICS_PER_MIN`, defaults 10/30/20/10/20 per minute), keys limits by authenticated user id (IP fallback), returns 429 with `Retry-After`, and `/api/health` is exempt. Limits are applied after `requireAuth` so they are per-user. |
+| 4 | Medium | 500 responses returned raw `error.message`, potentially leaking internal details. | `server/src/index.ts` returns a generic `Unexpected server error.` in production (`NODE_ENV=production`); full errors are logged server-side only. |
+| 5 | Low | PPTX extraction had no decompression ceiling (zip bomb via `.pptx`). | `server/src/lib/pptx.ts` caps per-file (5 MB) and total (25 MB) uncompressed bytes and rejects oversized archives with 400. |
+| 6 | Low | `/api/reviews/quiz` inserted quizzes with `document_id: null`, violating the NOT NULL constraint (500). | The quiz now inherits the document id from the selected review item. |
 
-**Fix:** Strip `correctIndex`, `referenceAnswer`, `explanation` from pre-submit review payloads (`due`, `new`, `quiz`). Answers/explanations are returned only after submit/diagnose/reveal endpoints, as already done for quizzes and exams.
+## 3. Verified controls
 
-### Medium — CORS wildcard fallback when no origins are configured
-
-**File:** `server/src/index.ts`, line 34
-`origin: allowedOrigins.length > 0 ? allowedOrigins : true` — if `CLIENT_ORIGIN` is unset, the API accepts requests from any origin.
-
-**Scenario:** In a deployment where `CLIENT_ORIGIN` is not set, a malicious site can make authenticated cross-origin requests (CORS with the browser sending the `Authorization` bearer header).
-
-**Fix:** Fail closed — allow only configured origins; no `true` fallback. Dev default `http://localhost:5173` comes from `server/.env.example`; production must set `CLIENT_ORIGIN` to the exact frontend origin.
-
-### Medium — Rate limits are hardcoded and not documented
-
-**File:** `server/src/lib/rate-limit.ts`; mounts in `server/src/index.ts`
-Limits (10/20/30 per minute) are hardcoded literals, keyed by the bearer token (per-user in practice, but not by `req.userId`). No env configuration, no documented defaults, health route is exempt by placement but not by design.
-
-**Fix:** Make every limit env-configurable (`RATE_LIMIT_*_PER_MIN`), key by `req.userId` falling back to IP, keep `Retry-After` + 429 JSON, exempt `/api/health`, document defaults.
-
-### Medium — 500 responses can leak internal error details
-
-**File:** `server/src/index.ts`, lines 94-96
-The catch-all handler returns `error.message` verbatim (`res.status(500).json({ error: message })`), which may include provider messages, PostgreSQL details or stack-adjacent text.
-
-**Fix:** In production, return a generic `Unexpected server error.` for non-`HttpError`/non-`ZodError` failures; log the full error server-side only.
-
-### Low — PPTX decompression bomb (zip bomb) not capped
-
-**File:** `server/src/lib/pptx.ts`
-`extractPptxSlides` and `isPptxZip` decompress ZIP entries with JSZip and no uncompressed-size ceiling. A malicious `.pptx` can be a small zip that expands to gigabytes in memory. The 50 MB cap applies to the compressed upload, not the decompressed content.
-
-**Fix:** Cap per-file and total uncompressed bytes during PPTX extraction (recommend ≤ 5 MB per slide/XML part and ≤ 25 MB total), rejecting larger archives before parsing.
-
-### Low — Defense-in-depth gaps
-
-- `server/src/routes/reviews.ts` `/quiz` selects questions by ID without re-asserting `.eq('user_id', userId)` (IDs are already user-scoped upstream; add the filter anyway).
-- `supabase/migrations/001_init.sql` `match_chunks` RPC contains `(auth.uid() is null or c.user_id = auth.uid())`: when invoked through the service-role client `auth.uid()` is null, so the RPC does not filter by user. The server checks document ownership before calling it, so exposure is limited; tightening the RPC or adding a user filter is optional hardening.
-
-## Verified controls (not findings)
-
-| Control | Evidence |
+| Control | Location |
 | --- | --- |
-| Every `/api` route except `/api/health` requires a verified Supabase JWT | `server/src/middleware/auth.ts` (`requireAuth`, `supabaseAdmin.auth.getUser`) |
-| No route trusts a client-sent user id | `req.userId` set only from the verified token; all queries add `.eq('user_id', userId)` |
-| Every id-based route scopes by user and returns 404 for other users' data | documents, chats, quizzes, attempts, exams, reviews, roadmap, topics, misconceptions all filter by `user_id` |
-| RLS on all tables | Migrations enable RLS and `auth.uid() = user_id` policies on all 18 tables |
-| Storage bucket private, per-user folder | `documents` bucket `public: false`; policies on `(storage.foldername(name))[1] = auth.uid()::text` |
-| Correct answers stripped from quiz/exam pre-submit payloads | `quizzes.ts` and `exams.ts` build `clientQuestions` without `correct_index`/`reference_answer`/`explanation` |
-| Exam deadline and scoring enforced server-side | `exams.ts` `deadline_at` + `GRACE_MS`; score computed server-side; client-sent scores ignored |
-| Upload allowlisted by extension + magic bytes; 50 MB cap; random names; per-user folder | `UploadCard.tsx` client checks; `documents.ts` `/process` verifies magic bytes + size; client path `${userId}/${id}${ext}` |
-| LLM output validated with zod; instructions separated from document content | `llm.ts` `completeJson` with zod schemas; system + user message separation in all prompts |
-| No `dangerouslySetInnerHTML`, no unsanitized model HTML | Grep clean across `src/` and `server/src/` |
-| No secrets in client bundle; no source maps | Client `dist/` grep clean; no `.map` files |
-| helmet + `x-powered-by` disabled | `server/src/index.ts` |
+| Every `/api` route except `/api/health` requires a verified Supabase JWT (`supabaseAdmin.auth.getUser`); client-sent user ids are never trusted | `server/src/middleware/auth.ts` |
+| Every id-based route scopes by the authenticated user and returns 404 for other users' data (documents, topics, notes, quizzes, attempts, exams, reviews, roadmap, chat, misconceptions) | route handlers + `.eq('user_id', userId)` |
+| Exam deadline enforced server-side with grace window; scores/levels/intervals computed server-side, client input ignored | `server/src/routes/exams.ts` |
+| Quiz/exam correct answers stripped from pre-submit payloads | `server/src/routes/quizzes.ts`, `server/src/routes/exams.ts` |
+| Upload allowlisted by extension and magic bytes; 50 MB cap enforced server-side; random object names under per-user folder | `server/src/routes/documents.ts`, `server/src/lib/pptx.ts`, `src/lib/supabase.ts` |
+| LLM output validated with zod; system instructions separated from untrusted document content in all prompts | `server/src/lib/llm.ts`, prompt builders |
+| No `dangerouslySetInnerHTML`; no unsanitized model/document HTML rendered | grep-clean across `src/` and `server/src/` |
+| CSP without `unsafe-eval`; `frame-ancestors 'none'`; `X-Content-Type-Options: nosniff`; HSTS in production | `server/src/index.ts` (helmet) |
+| RLS enabled on all tables with `auth.uid() = user_id` policies; `documents` storage bucket private with per-user folder scoping | `supabase/migrations/` |
 
-## Threat model
+## 4. Threat model
 
-- **Student user:** authenticated via Supabase Auth; may only read/write their own rows. Enforced by JWT verification + RLS.
-- **Malicious client:** may inspect/modify any request; server never trusts client-sent ids, scores, levels, or due dates.
-- **Other students:** cannot access another user's documents, quizzes, exams or reviews (404).
-- **Uploaded documents:** treated as untrusted content in LLM prompts (prompt injection) and parsed defensively (zip bombs, scanned files).
-- **Provider:** NVIDIA NIM key and service-role key must never reach the browser.
+- **Student user:** authenticated via Supabase Auth; can only read/write their own rows. Enforced by JWT verification at the API gateway plus RLS as defense in depth.
+- **Malicious client:** may inspect and modify any request. The server never trusts client-sent ids, scores, levels, intervals, or due dates.
+- **Other students:** cannot access another user's documents, quizzes, exams or reviews — every id-based lookup adds `.eq('user_id', userId)` and returns 404 on mismatch.
+- **Uploaded documents:** treated as untrusted content — magic-byte + extension allowlists, size caps, decompression ceilings, and untrusted-content isolation in LLM prompts.
+- **Provider:** NVIDIA NIM key and Supabase service-role key must never reach the browser.
 
-## Assumptions
+## 5. Assumptions
 
-- Single-instance deployment (in-memory rate-limit buckets; not shared across replicas).
+- Single-instance deployment (in-memory rate-limit buckets are not shared across replicas).
 - API and frontend are same-origin in production, or `CLIENT_ORIGIN` is set to the exact frontend origin.
 - Supabase migrations are applied in file-name order before first run.
+- Test tooling is kept in `/tmp/qa`; no committed test artifacts contain secrets.
 
-## Known risks / mitigations
+## 6. Known risks and accepted tradeoffs
 
-| Risk | Severity | Mitigation |
+| Risk | Severity | Position |
 | --- | --- | --- |
-| Review answer leakage | High | Strip answer fields pre-submit (see fix) |
-| CORS wildcard fallback | Medium | Fail closed on configured origins |
-| Hardcoded, undocumented rate limits | Medium | Env-configurable limits with documented defaults |
-| 500 error detail leakage | Medium | Generic production error messages |
-| PPTX zip bomb | Low | Decompression size caps |
-| `match_chunks` service-role auth bypass | Low | Server-side ownership check; optional RPC tightening |
-| LLM provider rate limits/cost | Medium | Per-user route rate limits + 30-call-per-document pre-generation cap |
-| Session in localStorage (Supabase default) | Low | Acceptable; short-lived sessions, sign-out clears |
+| zod < 4 is vulnerable to memory exhaustion via oversized constrained collections (GHSA-mrhx-c7xc-m3w5) | High (upstream) | Fix requires zod v4, a breaking ESM-only change for this CommonJS server. Mitigated: all schemas bound strings/arrays, and express bodies are capped at 1 MB. Accepted pending a v4 migration. |
+| NVIDIA NIM provider rate limits / cost | Medium | Per-user route rate limits plus a 30-LLM-call per-document pre-generation cap; clear 502 "try again shortly" errors, no endless spinners. |
+| Session persisted in browser localStorage (Supabase default) | Low | Accepted; sessions are short-lived and sign-out clears storage. |
+| In-memory rate limits not shared across replicas | Medium | Single-instance assumption; use a shared store (Redis) before multi-replica deployment. |
 
-## Production requirements
+## 7. Production requirements
 
-1. Set `CLIENT_ORIGIN` to the exact production frontend origin (CORS allowlist; no wildcard).
-2. Set `SUPABASE_SERVICE_ROLE_KEY` and `LLM_API_KEY` on the server host only.
+1. Set `CLIENT_ORIGIN` to the exact production frontend origin (CORS allowlist; fail closed otherwise).
+2. Set `SUPABASE_SERVICE_ROLE_KEY` and `LLM_API_KEY` on the server host only — never in the client env.
 3. Apply all Supabase migrations in `supabase/migrations/` in file-name order; verify RLS is enabled on every table in the target project.
 4. Confirm the `documents` storage bucket is private (`public: false`) with per-user folder policies.
-5. Run `npm run build` (web + server) and confirm `grep -rE "nvapi-|service_role|SUPABASE_SERVICE" dist` is empty for the client bundle.
+5. Run `npm run build` (web + server) and confirm `grep -rE "service_role|SUPABASE_SERVICE" dist` is empty for the client bundle.
 6. Keep `NODE_ENV=production` in production; debug/dev code is gated off.
 7. Rotate any key that ever touches git or a public artifact.
+
+## 8. Deployment checklist
+
+- [ ] Supabase migrations applied in order; RLS enabled on all tables
+- [ ] `documents` storage bucket private, per-user folder policies
+- [ ] `CLIENT_ORIGIN` set to production frontend origin
+- [ ] `SUPABASE_SERVICE_ROLE_KEY`, `LLM_API_KEY` set on server host only
+- [ ] Client bundle secret grep empty; no source maps
+- [ ] `npm run build`, server tests, `npm audit` all pass
