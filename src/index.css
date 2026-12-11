@@ -437,16 +437,21 @@ html[data-perf='lite'] .top-bar-menu {
   position: fixed;
   top: calc(var(--rail-top) - 60px);
   bottom: 112px;
-  width: calc(clamp(210px, 22vw, 330px) + 112px);
+  width: clamp(280px, 24vw, 340px);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   padding: 60px 0;
   z-index: 20;
   min-height: 0;
-  overflow: hidden;
   overscroll-behavior: contain;
   scrollbar-width: none;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  border: 0;
+  filter: none;
+  pointer-events: none;
 }
 
 .rail::-webkit-scrollbar {
@@ -478,7 +483,7 @@ html[data-perf='lite'] .top-bar-menu {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: hidden;
+  pointer-events: auto;
 }
 
 .rail-card-head {
@@ -494,7 +499,7 @@ html[data-perf='lite'] .top-bar-menu {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 18px 18px;
+  padding: 16px 18px 18px;
   position: relative;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
@@ -626,7 +631,7 @@ html[data-perf='lite'] .top-bar-menu {
 
 @media (max-height: 800px) {
   .rail-left {
-    gap: 10px;
+    gap: 16px;
   }
   .rail-left .rail-card {
     padding-top: 16px;
@@ -1055,7 +1060,7 @@ html[data-perf='lite'] .top-bar-menu {
   top: var(--rail-top);
   bottom: 112px;
   z-index: 25;
-  width: clamp(220px, 28vw, 420px);
+  width: clamp(280px, 24vw, 340px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1949,11 +1954,6 @@ h3 {
   .panel-title {
     font-size: 1.25rem;
   }
-}
-
-/* Rail cards scroll internally instead of clipping their content */
-.rail-right {
-  overflow: hidden;
 }
 
 .rail-right .rail-card {
