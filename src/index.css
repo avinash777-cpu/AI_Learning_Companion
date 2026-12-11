@@ -437,7 +437,7 @@ html[data-perf='lite'] .top-bar-menu {
   position: fixed;
   top: calc(var(--rail-top) - 60px);
   bottom: 112px;
-  width: clamp(280px, 24vw, 340px);
+  width: clamp(262px, 22.5vw, 316px);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -484,6 +484,19 @@ html[data-perf='lite'] .top-bar-menu {
   flex-direction: column;
   min-height: 0;
   pointer-events: auto;
+  /* Liquid glass, consistent on both rails; glow not clipped by any wrapper. */
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02)),
+    rgba(18, 16, 20, 0.58);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 0 0 1px rgba(255, 190, 110, 0.22),
+    0 0 22px rgba(255, 170, 80, 0.18),
+    0 0 48px rgba(255, 150, 60, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .rail-card-head {
@@ -1060,7 +1073,7 @@ html[data-perf='lite'] .top-bar-menu {
   top: var(--rail-top);
   bottom: 112px;
   z-index: 25;
-  width: clamp(280px, 24vw, 340px);
+  width: clamp(262px, 22.5vw, 316px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
