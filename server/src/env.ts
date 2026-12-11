@@ -18,7 +18,22 @@ function required(name: string): string {
 
 const maxUploadMb = Number(process.env.MAX_UPLOAD_MB ?? 1024) || 1024
 
+// Per-minute fixed-window rate limits. Override with environment variables.
+// Defaults keep normal student usage comfortable while throttling LLM-heavy routes.
+export const RATE_LIMIT_DEFAULTS = {
+  DOCUMENTS_PER_MIN: 10,
+  CHAT_PER_MIN: 30,
+  QUIZ_PER_MIN: 20,
+  EXAMS_PER_MIN: 10,
+  TOPICS_PER_MIN: 20,
+} as const
+
+function rateLimitEnv(name: keyof typeof RATE_LIMIT_DEFAULTS): number {
+  return Number(process.env[`RATE_LIMIT_${name}`] ?? String(RATE_LIMIT_DEFAULTS[name])) || RATE_LIMIT_DEFAULTS[name]
+}
+
 export const env = {
+  NODE_ENV: process.env.NODE_ENV ?? 'development',
   PORT: Number(process.env.PORT ?? 8787),
   SUPABASE_URL: required('SUPABASE_URL'),
   SUPABASE_SERVICE_ROLE_KEY: required('SUPABASE_SERVICE_ROLE_KEY'),
@@ -36,6 +51,11 @@ export const env = {
   EMBED_CONCURRENCY: Number(process.env.EMBED_CONCURRENCY ?? 4),
   EMBED_BATCH: Number(process.env.EMBED_BATCH ?? 32),
   CLIENT_ORIGIN: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
+  RATE_LIMIT_DOCUMENTS_PER_MIN: rateLimitEnv('DOCUMENTS_PER_MIN'),
+  RATE_LIMIT_CHAT_PER_MIN: rateLimitEnv('CHAT_PER_MIN'),
+  RATE_LIMIT_QUIZ_PER_MIN: rateLimitEnv('QUIZ_PER_MIN'),
+  RATE_LIMIT_EXAMS_PER_MIN: rateLimitEnv('EXAMS_PER_MIN'),
+  RATE_LIMIT_TOPICS_PER_MIN: rateLimitEnv('TOPICS_PER_MIN'),
   MAX_UPLOAD_MB: maxUploadMb,
   MAX_PDF_BYTES: maxUploadMb * 1024 * 1024,
 }
