@@ -75,28 +75,30 @@ export function ProgressMini() {
 
   return (
     <GlassPanel as="section" className="rail-card" aria-label="Progress">
-      <div className="flex items-center justify-between">
+      <div className="rail-card-head">
         <h2 className="panel-title">Progress</h2>
         <TrendingUp size={15} strokeWidth={1.5} className="muted" />
       </div>
 
-      <div className="mt-2 flex items-baseline gap-2">
-        <span className="text-2xl font-medium" style={{ fontFamily: 'var(--font-heading)' }}>
-          {lastScore === null ? '—' : percent(lastScore)}
-        </span>
-        <span className="tiny muted">latest score</span>
-      </div>
+      <div className="rail-card-body">
+        <div className="mt-2 flex items-baseline gap-2">
+          <span className="text-2xl font-medium" style={{ fontFamily: 'var(--font-heading)' }}>
+            {lastScore === null ? '—' : percent(lastScore)}
+          </span>
+          <span className="tiny muted">latest score</span>
+        </div>
 
-      <div className="mt-1">
-        <Sparkline values={recent} />
-      </div>
+        <div className="mt-1">
+          <Sparkline values={recent} />
+        </div>
 
-      <div className="mt-1 flex items-center justify-between text-xs">
-        <span className="flex items-center gap-1.5" style={{ color: streak > 0 ? 'var(--amber)' : undefined }}>
-          <Flame size={14} strokeWidth={1.5} />
-          {streak} day{streak === 1 ? '' : 's'} streak
-        </span>
-        <span className="tiny muted">{attempts.length} attempts</span>
+        <div className="mt-1 flex items-center justify-between text-xs">
+          <span className="flex items-center gap-1.5" style={{ color: streak > 0 ? 'var(--amber)' : undefined }}>
+            <Flame size={14} strokeWidth={1.5} />
+            {streak} day{streak === 1 ? '' : 's'} streak
+          </span>
+          <span className="tiny muted">{attempts.length} attempts</span>
+        </div>
       </div>
     </GlassPanel>
   )

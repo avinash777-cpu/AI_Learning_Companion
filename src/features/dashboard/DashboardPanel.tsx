@@ -391,13 +391,15 @@ export function DashboardPanel() {
                           className="rec-item"
                           onClick={() => openRecommendation(recommendation)}
                         >
-                          <span className="rec-type">
-                            {RECOMMENDATION_LABELS[recommendation.type]}
-                          </span>
-                          <span className="rec-body">
-                            <span className="rec-topic">{recommendation.topic}</span>
-                            <span className="rec-reason">{recommendation.reason}</span>
-                          </span>
+                          <div className="rec-flex">
+                            <span className="rec-type">
+                              {RECOMMENDATION_LABELS[recommendation.type]}
+                            </span>
+                            <span className="rec-body">
+                              <span className="rec-topic">{recommendation.topic}</span>
+                              <span className="rec-reason">{recommendation.reason}</span>
+                            </span>
+                          </div>
                           <ArrowRight
                             size={15}
                             strokeWidth={1.5}

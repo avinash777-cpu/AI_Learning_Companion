@@ -231,54 +231,54 @@ export function UploadCard() {
 
   return (
     <GlassPanel as="section" className="rail-card" aria-label="Documents">
-      <div className="flex items-center justify-between">
+      <div className="rail-card-head">
         <h2 className="panel-title">Documents</h2>
         <span className="tiny muted">{documents.length}</span>
       </div>
 
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label="Upload a PDF or PowerPoint"
-        onClick={() => inputRef.current?.click()}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') {
+      <div className="rail-card-body">
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label="Upload a PDF or PowerPoint"
+          onClick={() => inputRef.current?.click()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              inputRef.current?.click()
+            }
+          }}
+          onDragOver={(event) => {
             event.preventDefault()
-            inputRef.current?.click()
-          }
-        }}
-        onDragOver={(event) => {
-          event.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={onDrop}
-        className="upload-dropzone mt-3 flex cursor-pointer flex-col items-center justify-center rounded-2xl px-3 py-5 text-center transition-colors"
-        style={{
-          border: `1px dashed ${dragging ? 'var(--amber)' : 'rgba(255,255,255,.24)'}`,
-          background: dragging ? 'rgba(246,181,109,.08)' : 'rgba(255,255,255,.03)',
-        }}
-      >
-        <Upload size={18} strokeWidth={1.5} style={{ color: 'var(--amber)' }} />
-        <p className="mt-2 text-xs">Drop a PDF or PowerPoint (.pptx) or click to browse</p>
-        <p className="upload-dropzone-subtitle tiny muted mt-1">PDF or PowerPoint (.pptx) · up to {MAX_UPLOAD_MB} MB</p>
-      </div>
+            setDragging(true)
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          className="upload-dropzone mt-3 flex cursor-pointer flex-col items-center justify-center rounded-2xl px-3 py-5 text-center transition-colors"
+          style={{
+            border: `1px dashed ${dragging ? 'var(--amber)' : 'rgba(255,255,255,.24)'}`,
+            background: dragging ? 'rgba(246,181,109,.08)' : 'rgba(255,255,255,.03)',
+          }}
+        >
+          <Upload size={18} strokeWidth={1.5} style={{ color: 'var(--amber)' }} />
+          <p className="mt-2 text-xs">Drop a PDF or PowerPoint (.pptx) or click to browse</p>
+          <p className="upload-dropzone-subtitle tiny muted mt-1">PDF or PowerPoint (.pptx) · up to {MAX_UPLOAD_MB} MB</p>
+        </div>
 
-      <input
-        ref={inputRef}
-        type="file"
-        accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
-        className="hidden"
-        onChange={(event) => {
-          const file = event.target.files?.[0]
-          if (file) void handleFile(file)
-          event.target.value = ''
-        }}
-      />
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (file) void handleFile(file)
+            event.target.value = ''
+          }}
+        />
 
-      {documents.length > 0 && (
-        <div className="documents-scroll">
-          <ul className="flex flex-col">
+        {documents.length > 0 && (
+          <ul className="documents-list flex flex-col">
           {documents.map((doc) => {
             const meta = statusMeta(doc)
             const active = doc.id === activeDocId
@@ -343,7 +343,6 @@ export function UploadCard() {
             )
           })}
           </ul>
-        </div>
       )}
 
       {busy && abortController && (
@@ -368,6 +367,7 @@ export function UploadCard() {
           Working on it…
         </p>
       )}
+      </div>
 
       {confirm &&
         createPortal(

@@ -75,7 +75,7 @@ export function RoadmapCard() {
 
   return (
     <GlassPanel as="section" className="rail-card" aria-label="Roadmap">
-      <div className="flex items-center justify-between">
+      <div className="rail-card-head">
         <h2 className="panel-title">Next steps</h2>
         <div className="flex items-center gap-2">
           <button
@@ -100,6 +100,8 @@ export function RoadmapCard() {
         </div>
       </div>
 
+      <div className="rail-card-body">
+
       {recommendations.length > 0 && (
         <div className="mt-3">
           <p className="tiny uppercase tracking-wide muted">From your progress</p>
@@ -111,11 +113,13 @@ export function RoadmapCard() {
                   className="rec-item"
                   onClick={() => openRecommendation(recommendation)}
                 >
-                  <span className="rec-type">{RECOMMENDATION_LABELS[recommendation.type]}</span>
-                  <span className="rec-body">
-                    <span className="rec-topic">{recommendation.topic}</span>
-                    <span className="rec-reason">{recommendation.reason}</span>
-                  </span>
+                  <div className="rec-flex">
+                    <span className="rec-type">{RECOMMENDATION_LABELS[recommendation.type]}</span>
+                    <span className="rec-body">
+                      <span className="rec-topic">{recommendation.topic}</span>
+                      <span className="rec-reason">{recommendation.reason}</span>
+                    </span>
+                  </div>
                   <ArrowRight
                     size={13}
                     strokeWidth={1.5}
@@ -171,6 +175,7 @@ export function RoadmapCard() {
           ))}
         </ul>
       )}
+      </div>
     </GlassPanel>
   )
 }
