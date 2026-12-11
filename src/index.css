@@ -19,7 +19,7 @@
   --glass-border: rgba(255, 255, 255, 0.26);
   --glass-radius: 28px;
   --rail-top: 78px;
-  --rail-gap: clamp(20px, 2vw, 32px);
+  --rail-gap: 16px;
   --dock-clearance: 120px;
   --font-heading: 'HelveticaNowDisplay-Medium', 'Helvetica Neue', Arial, sans-serif;
   --font-body: 'HelveticaNowDisplayW01-Rg', 'Helvetica Neue', Arial, sans-serif;
@@ -441,7 +441,7 @@ html[data-perf='lite'] .top-bar-menu {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: 60px;
+  padding: 60px 0;
   z-index: 20;
   min-height: 0;
   overflow: hidden;
