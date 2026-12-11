@@ -19,6 +19,7 @@
   --glass-border: rgba(255, 255, 255, 0.26);
   --glass-radius: 28px;
   --rail-top: 78px;
+  --rail-gap: clamp(20px, 2vw, 32px);
   --dock-clearance: 120px;
   --font-heading: 'HelveticaNowDisplay-Medium', 'Helvetica Neue', Arial, sans-serif;
   --font-body: 'HelveticaNowDisplayW01-Rg', 'Helvetica Neue', Arial, sans-serif;
@@ -453,7 +454,7 @@ html[data-perf='lite'] .top-bar-menu {
 }
 
 .rail-left {
-  left: calc(clamp(14px, 2.2vw, 34px) - 4px);
+  left: var(--rail-gap);
   bottom: 230px;
   padding-bottom: 0;
 }
@@ -469,7 +470,7 @@ html[data-perf='lite'] .top-bar-menu {
 }
 
 .rail-right {
-  right: calc(clamp(14px, 2.2vw, 34px) - 4px);
+  right: var(--rail-gap);
 }
 
 .rail-card {
@@ -1062,11 +1063,11 @@ html[data-perf='lite'] .top-bar-menu {
 }
 
 .panel-host[data-side='left'] {
-  left: calc(clamp(14px, 2.2vw, 34px) - 4px);
+  left: var(--rail-gap);
 }
 
 .panel-host[data-side='right'] {
-  right: calc(clamp(14px, 2.2vw, 34px) - 4px);
+  right: var(--rail-gap);
 }
 
 .panel-wide {
