@@ -42,6 +42,10 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'ai-assistant' })
 })
 
+app.get('/favicon.ico', (_req, res) => {
+  res.status(204).end()
+})
+
 if (process.env.NODE_ENV === 'production') {
   app.use(
     '/frames',

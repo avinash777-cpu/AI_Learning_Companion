@@ -310,7 +310,7 @@ export function LearnPanel() {
             <button
               type="button"
               className="btn btn-ghost w-full"
-              onClick={() => openPanel('review')}
+              onClick={() => openPanel('review', { topicId })}
             >
               Flashcards for this topic
             </button>

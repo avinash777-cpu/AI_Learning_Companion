@@ -15,7 +15,7 @@ export const notesSchema = z.object({
     )
     .default([]),
   definitions: z
-    .array(z.object({ term: z.string().min(1), meaning: z.string().min(1) }))
+    .array(z.object({ term: z.string().min(1), meaning: z.string().min(1), source_page: z.coerce.number().int().min(1).optional() }))
     .default([]),
   examples: z.array(z.string()).default([]),
   common_mistakes: z.array(z.string()).default([]),
@@ -88,7 +88,7 @@ export async function generateNotes(input: {
     '- Write the overview as a short plain-language summary.',
     '- key_points are the most important takeaways as short sentences.',
     '- sections break the topic into short ordered parts with a heading, body, and source_page.',
-    '- definitions only include terms explicitly explained in the source text.',
+    '- definitions only include terms explicitly explained in the source text, with source_page set to the slide/page where the term is defined when clear from the source markers.',
     '- examples only include examples stated in the source text.',
     '- common_mistakes are misconceptions the source text warns about, if any.',
     '- quick_recap is a 3-5 bullet refresher of the whole topic.',

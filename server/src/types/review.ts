@@ -45,6 +45,7 @@ export interface Flashcard {
 export interface DueItem extends ReviewItem {
   topicName: string
   sourceLabel: string
+  intervalPreviews: Record<ReviewRating, number>
 }
 
 export interface ReviewSummary {

@@ -296,9 +296,11 @@ export interface DueItem extends ReviewItem {
   topicId: string
   topicName: string
   sourceLabel: string
+  dueAt: string
   intervalDays: number
   ease: number
   repetitions: number
+  intervalPreviews: Record<ReviewRating, number>
   front: string | null
   back: string | null
   question: string | null

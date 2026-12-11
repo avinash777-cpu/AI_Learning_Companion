@@ -53,10 +53,11 @@ interface AppContextValue {
   quizTopicId: string | null
   quizLevel: DifficultyLevel | null
   learnTopicId: string | null
+  reviewFilterTopicId: string | null
   noteReads: Record<string, string | null>
   openPanel: (
     panel: Exclude<PanelKey, null>,
-    options?: { topicId?: string; level?: DifficultyLevel },
+    options?: { topicId?: string | null; level?: DifficultyLevel },
   ) => void
   closePanel: () => void
   setActiveDoc: (id: string) => void
@@ -124,6 +125,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [quizTopicId, setQuizTopicId] = useState<string | null>(null)
   const [quizLevel, setQuizLevel] = useState<DifficultyLevel | null>(null)
   const [learnTopicId, setLearnTopicId] = useState<string | null>(null)
+  const [reviewFilterTopicId, setReviewFilterTopicId] = useState<string | null>(null)
   const [noteReads, setNoteReads] = useState<Record<string, string | null>>({})
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const toastTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
@@ -569,7 +571,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const openPanel = useCallback(
     (
       nextPanel: Exclude<PanelKey, null>,
-      options?: { topicId?: string; level?: DifficultyLevel },
+      options?: { topicId?: string | null; level?: DifficultyLevel },
     ) => {
       if (nextPanel === 'quiz') {
         setQuizTopicId(options?.topicId ?? null)
@@ -579,7 +581,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setLearnTopicId(options?.topicId ?? null)
         setQuizTopicId(null)
         setQuizLevel(null)
+      } else if (nextPanel === 'review') {
+        setReviewFilterTopicId(options?.topicId ?? null)
+        setQuizTopicId(null)
+        setQuizLevel(null)
+        setLearnTopicId(null)
       } else {
+        setReviewFilterTopicId(null)
         setQuizTopicId(null)
         setQuizLevel(null)
         setLearnTopicId(null)
@@ -624,6 +632,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       quizTopicId,
       quizLevel,
       learnTopicId,
+      reviewFilterTopicId,
+      setReviewFilterTopicId,
       noteReads,
       openPanel,
       closePanel,
@@ -664,6 +674,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       quizTopicId,
       quizLevel,
       learnTopicId,
+      reviewFilterTopicId,
+      setReviewFilterTopicId,
       noteReads,
       openPanel,
       closePanel,

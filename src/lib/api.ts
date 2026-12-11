@@ -226,9 +226,10 @@ export const api = {
     })
   },
 
-  getReviewsDue(limit = 20) {
-    const query = `?limit=${encodeURIComponent(String(limit))}`
-    return request<{ due: DueItem[] }>(`/api/reviews/due${query}`)
+  getReviewsDue(limit = 20, topicId?: string | null) {
+    const query = new URLSearchParams({ limit: String(limit) })
+    if (topicId) query.set('topicId', topicId)
+    return request<{ due: DueItem[] }>(`/api/reviews/due?${query}`)
   },
 
   getReviewsSummary() {
@@ -255,9 +256,17 @@ export const api = {
     )
   },
 
-  getReviewsNew(limit = 20) {
-    const query = `?limit=${encodeURIComponent(String(limit))}`
-    return request<{ newCards: unknown[] }>(`/api/reviews/new${query}`)
+  getReviewsNew(limit = 20, topicId?: string | null) {
+    const query = new URLSearchParams({ limit: String(limit) })
+    if (topicId) query.set('topicId', topicId)
+    return request<{ newCards: DueItem[] }>(`/api/reviews/new?${query}`)
+  },
+
+  undoReviewItem(id: string) {
+    return request<{ item: DueItem; schedule: { ease: number; intervalDays: number; repetitions: number; dueAt: string } }>(
+      `/api/reviews/${id}/undo`,
+      { method: 'POST' },
+    )
   },
 
   createExamPlan(input: {

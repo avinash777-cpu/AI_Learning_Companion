@@ -255,18 +255,17 @@ export function DashboardPanel() {
                 )}
               </div>
               {summary.perTopic.length > 0 && (
-                <p className="text-[10px] muted mb-2">
-                  Retention:&nbsp;
-                  {(() => {
-                    const values = summary.perTopic
-                      .map((p) => p.retention)
-                      .filter((r): r is number => r != null)
-                    if (values.length === 0) return '—'
-                    return `${Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 100)}%`
-                  })()}
-                </p>
+                <div className="mt-2">
+                  <p className="text-[10px] muted mb-1">Retention (last 10 ratings)</p>
+                  {summary.perTopic.map((p) => (
+                    <p key={p.topicId} className="text-[10px] leading-relaxed">
+                      {p.topicName}:{' '}
+                      {p.retention != null ? percent(p.retention) : 'Not enough data yet'}
+                    </p>
+                  ))}
+                </div>
               )}
-              <div className="grid grid-cols-7 gap-[2px] mb-3">
+              <div className="grid grid-cols-7 gap-[2px] mb-3" style={{ minHeight: 120 }}>
                 {summary.forecast14d.map((day) => (
                   <div
                     key={day.date}
@@ -289,7 +288,9 @@ export function DashboardPanel() {
                   className="btn btn-sm w-full mt-2"
                   onClick={() => openPanel('review')}
                 >
-                  Start review
+                  {summary.dueNow > 0
+                    ? `${summary.dueNow} due`
+                    : `${summary.newCards} new`}
                 </button>
               )}
             </div>

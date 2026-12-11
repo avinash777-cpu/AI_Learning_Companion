@@ -2,9 +2,8 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { HttpError, asyncHandler, requireUserId } from '../lib/http'
 import { supabaseAdmin } from '../lib/supabase'
-import { scheduleReview, type ScheduleInput } from '../lib/scheduler'
+import { scheduleReview, type ScheduleInput, type ReviewRating } from '../lib/scheduler'
 import { resolveMcqSelection } from '../lib/mcq'
-import type { ReviewRating } from '../types/review'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -35,39 +34,79 @@ function isoDateOnly(iso: string): string {
   return iso.slice(0, 10)
 }
 
+/**
+ * Source label for a card, mirroring the client pageLabel() helper:
+ * presentations use "Slide N", PDFs use "p. N".
+ */
+function sourceLabelOf(documentName: string | null | undefined, page: number | null, fallback: string): string {
+  const pageText = page != null ? String(page) : '?'
+  const prefix = documentName?.toLowerCase().endsWith('.pptx') ? 'Slide' : 'p.'
+  return page != null ? `${prefix} ${pageText}` : fallback
+}
+
+function firstOf<T>(value: T | T[] | null | undefined): T | null {
+  if (value == null) return null
+  if (Array.isArray(value)) return value[0] ?? null
+  return value
+}
+
+function intervalPreviews(item: {
+  ease: number
+  interval_days: number
+  repetitions: number
+  lapses: number
+}): Record<ReviewRating, number> {
+  const base = {
+    ease: item.ease,
+    intervalDays: item.interval_days,
+    repetitions: item.repetitions,
+    lapses: item.lapses,
+    now: () => Date.now(),
+  }
+  return {
+    forgot: scheduleReview({ ...base, rating: 'forgot' }).intervalDays,
+    hard: scheduleReview({ ...base, rating: 'hard' }).intervalDays,
+    good: scheduleReview({ ...base, rating: 'good' }).intervalDays,
+    easy: scheduleReview({ ...base, rating: 'easy' }).intervalDays,
+  }
+}
+
 reviewsRouter.get(
   '/due',
   asyncHandler(async (req, res) => {
     const userId = requireUserId(req)
     const limit = z.coerce.number().int().min(1).max(100).default(20).parse(req.query.limit)
+    const topicId = typeof req.query.topicId === 'string' ? z.string().uuid().parse(req.query.topicId) : null
     const now = new Date().toISOString()
 
-    const { data: items, error } = await supabaseAdmin
+    let dueQuery = supabaseAdmin
       .from('review_items')
       .select(
         `*,
         flashcards (front, back, source_page, source_kind),
         questions (id, question, type, options, correct_index, reference_answer, explanation, source_page),
-        topics (name)`,
+        topics (name),
+        documents (name)`,
       )
       .eq('user_id', userId)
       .lte('due_at', now)
       .order('due_at', { ascending: true })
       .limit(limit)
+    if (topicId) dueQuery = dueQuery.eq('topic_id', topicId)
+    const { data: items, error } = await dueQuery
     if (error) throw new HttpError(500, error.message)
 
     const due = (items ?? []).map((item: any) => {
-      const flashcard = item.flashcards?.[0] ?? null
-      const question = item.questions?.[0] ?? null
-      const topic = item.topics?.[0] ?? null
+      const flashcard = firstOf(item.flashcards)
+      const question = firstOf(item.questions)
+      const topic = firstOf(item.topics)
+      const document = firstOf(item.documents)
       const topicName = topic?.name ?? 'Topic'
       let sourceLabel = topicName
       if (item.kind === 'flashcard' && flashcard) {
-        sourceLabel = flashcard.source_kind
-        if (flashcard.source_page) sourceLabel += ` · p.${flashcard.source_page}`
+        sourceLabel = sourceLabelOf(document?.name, flashcard.source_page ?? null, topicName)
       } else if (item.kind === 'question' && question) {
-        sourceLabel = topicName
-        if (question.source_page) sourceLabel += ` · p.${question.source_page}`
+        sourceLabel = sourceLabelOf(document?.name, question.source_page ?? null, topicName)
       }
 
       let front: string | null = null
@@ -80,11 +119,11 @@ reviewsRouter.get(
       let sourcePage: number | null = null
 
       if (item.kind === 'flashcard' && flashcard) {
-        front = flashcard.front
-        back = flashcard.back
+        front = flashcard.front ?? null
+        back = flashcard.back ?? null
         sourcePage = flashcard.source_page ?? null
       } else if (item.kind === 'question' && question) {
-        questionText = question.question
+        questionText = question.question ?? null
         options = question.options ?? null
         correctIndex = question.correct_index ?? null
         referenceAnswer = question.reference_answer ?? null
@@ -103,6 +142,7 @@ reviewsRouter.get(
         intervalDays: item.interval_days,
         ease: item.ease,
         repetitions: item.repetitions,
+        intervalPreviews: intervalPreviews(item),
         front,
         back,
         question: questionText,
@@ -157,7 +197,6 @@ reviewsRouter.get(
 
     const nextDue = allItems.length > 0 ? allItems[0].due_at : null
 
-    // Per-topic due counts.
     const topicIds = Array.from(new Set(allItems.map((i) => i.topic_id)))
     const { data: topicRows, error: topicError } = await supabaseAdmin
       .from('topics')
@@ -180,7 +219,6 @@ reviewsRouter.get(
       due,
     }))
 
-    // Retention per topic from review_log (last 10 ratings per topic).
     const { data: logRows, error: logError } = await supabaseAdmin
       .from('review_log')
       .select('topic_id, rating, reviewed_at')
@@ -205,7 +243,6 @@ reviewsRouter.get(
       retentionByTopic.set(topicId, Number(((goodOrEasy / last10.length) * 100).toFixed(0)) / 100)
     }
 
-    // 14-day forecast: bucket due items by date.
     const forecast: { date: string; due: number }[] = []
     const cursor = new Date(now)
     cursor.setHours(0, 0, 0, 0)
@@ -240,39 +277,55 @@ reviewsRouter.get(
   asyncHandler(async (req, res) => {
     const userId = requireUserId(req)
     const limit = z.coerce.number().int().min(1).max(100).default(20).parse(req.query.limit)
+    const topicId = typeof req.query.topicId === 'string' ? z.string().uuid().parse(req.query.topicId) : null
 
-    const { data: items, error } = await supabaseAdmin
+    let newQuery = supabaseAdmin
       .from('review_items')
       .select(
         `*,
         flashcards (front, back, source_page, source_kind),
-        topics (name)`,
+        topics (name),
+        documents (name)`,
       )
       .eq('user_id', userId)
       .eq('kind', 'flashcard')
       .is('last_rating', null)
       .order('created_at', { ascending: true })
       .limit(limit)
+    if (topicId) newQuery = newQuery.eq('topic_id', topicId)
+    const { data: items, error } = await newQuery
     if (error) throw new HttpError(500, error.message)
 
     const news = (items ?? []).map((item: any) => {
-      const flashcard = item.flashcards?.[0] ?? null
-      const topic = item.topics?.[0] ?? null
+      const flashcard = firstOf(item.flashcards)
+      const topic = firstOf(item.topics)
+      const document = firstOf(item.documents)
+      const topicName = topic?.name ?? 'Topic'
+      const sourceLabel = sourceLabelOf(document?.name, flashcard?.source_page ?? null, topicName)
+
       return {
         id: item.id,
         kind: item.kind,
         topicId: item.topic_id,
-        topicName: topic?.name ?? 'Topic',
+        topicName,
+        sourceLabel,
         front: flashcard?.front ?? null,
         back: flashcard?.back ?? null,
+        question: null,
+        options: null,
+        correctIndex: null,
+        referenceAnswer: null,
+        explanation: null,
         sourcePage: flashcard?.source_page ?? null,
         sourceKind: flashcard?.source_kind ?? null,
         dueAt: item.due_at,
-        ease: item.ease,
+        lastRating: item.last_rating,
         intervalDays: item.interval_days,
+        ease: item.ease,
         repetitions: item.repetitions,
+        intervalPreviews: intervalPreviews(item),
       }
-    })
+    });
 
     res.json({ newCards: news })
   }),
@@ -302,7 +355,7 @@ reviewsRouter.post(
     let effectiveRating: ReviewRating = rating
 
     if (item.kind === 'question') {
-      const question = item.questions?.[0] ?? null
+      const question = firstOf(item.questions)
       if (question && answer != null && answer !== '') {
         if (question.type === 'mcq') {
           const selected = resolveMcqSelection(answer, question.options ?? null)
@@ -315,14 +368,12 @@ reviewsRouter.post(
           } else if (effectiveRating === 'easy') {
             effectiveRating = 'easy'
           } else {
-            // A correct MCQ is at most 'good'.
             effectiveRating =
               effectiveRating === 'hard' || effectiveRating === 'good'
                 ? effectiveRating
                 : 'good'
           }
         } else {
-          // Short answer: no LLM call during review; client self-rates.
           correct = null
         }
       } else {
@@ -388,13 +439,99 @@ reviewsRouter.post(
 )
 
 reviewsRouter.post(
+  '/:id/undo',
+  asyncHandler(async (req, res) => {
+    const userId = requireUserId(req)
+    const itemId = z.string().uuid().parse(req.params.id)
+
+    const { data: item, error: itemError } = await supabaseAdmin
+      .from('review_items')
+      .select('*')
+      .eq('id', itemId)
+      .eq('user_id', userId)
+      .maybeSingle()
+    if (itemError) throw new HttpError(500, itemError.message)
+    if (!item) throw new HttpError(404, 'Review item not found.')
+
+    const { data: logRows, error: logError } = await supabaseAdmin
+      .from('review_log')
+      .select('rating, interval_before, interval_after, reviewed_at, correct')
+      .eq('review_item_id', itemId)
+      .order('reviewed_at', { ascending: true })
+    if (logError) throw new HttpError(500, logError.message)
+
+    const logs = (logRows ?? []) as { rating: string; interval_before: number | null; interval_after: number | null; reviewed_at: string; correct: boolean | null }[]
+    const last = logs[logs.length - 1]
+    if (!last) throw new HttpError(409, 'No rating to undo.')
+
+    const MIN_EASE = 1.3
+    const MAX_EASE = 3.0
+
+    // Reverse the ease adjustment applied by the last rating.
+    let previousEase = item.ease
+    if (last.rating === 'forgot') previousEase = Math.min(MAX_EASE, item.ease + 0.2)
+    else if (last.rating === 'hard') previousEase = Math.min(MAX_EASE, item.ease + 0.15)
+    else if (last.rating === 'easy') previousEase = Math.max(MIN_EASE, item.ease - 0.15)
+
+    let previousReps = item.repetitions
+    let previousLapses = item.lapses
+    if (last.rating === 'forgot') {
+      previousReps = 0
+      previousLapses = Math.max(0, item.lapses - 1)
+    } else {
+      previousReps = Math.max(0, item.repetitions - 1)
+    }
+
+    // Previous due time: the previous log entry's scheduled due time, or the
+    // item's creation plus one day for the first ever rating of a new card.
+    const previousEntry = logs[logs.length - 2]
+    let previousDueAt: string
+    if (previousEntry) {
+      previousDueAt = new Date(new Date(previousEntry.reviewed_at).getTime() + (Number(previousEntry.interval_after) ?? 0) * DAY_MS).toISOString()
+    } else {
+      previousDueAt = new Date(new Date(item.created_at).getTime() + DAY_MS).toISOString()
+    }
+
+    const { error: updateError } = await supabaseAdmin
+      .from('review_items')
+      .update({
+        ease: Number(previousEase.toFixed(2)),
+        interval_days: Number(last.interval_before ?? 0),
+        repetitions: previousReps,
+        lapses: previousLapses,
+        due_at: previousDueAt,
+        last_rating: null,
+        last_reviewed_at: null,
+      })
+      .eq('id', itemId)
+    if (updateError) throw new HttpError(500, updateError.message)
+
+    const { data: updated, error: updatedError } = await supabaseAdmin
+      .from('review_items')
+      .select('*')
+      .eq('id', itemId)
+      .single()
+    if (updatedError || !updated) throw new HttpError(500, 'Could not reload review item.')
+
+    res.json({
+      item: updated,
+      schedule: {
+        ease: updated.ease,
+        intervalDays: updated.interval_days,
+        repetitions: updated.repetitions,
+        dueAt: updated.due_at,
+      },
+    })
+  }),
+)
+
+reviewsRouter.post(
   '/quiz',
   asyncHandler(async (req, res) => {
     const userId = requireUserId(req)
     const { limit: quizLimit } = quizSchema.parse(req.body)
     const now = new Date().toISOString()
 
-    // Due question items for this user.
     const { data: dueItems, error: dueError } = await supabaseAdmin
       .from('review_items')
       .select('id, question_id, topic_id')
@@ -406,7 +543,6 @@ reviewsRouter.post(
 
     const dueQuestionItems = (dueItems ?? []) as { id: string; question_id: string | null; topic_id: string }[]
 
-    // Question bank candidates for topics with due items.
     const dueTopicIds = Array.from(new Set(dueQuestionItems.map((i) => i.topic_id)))
     let bankCandidates: { id: string; topic_id: string }[] = []
     if (dueTopicIds.length > 0) {
@@ -421,7 +557,6 @@ reviewsRouter.post(
       bankCandidates = (bankRows ?? []).map((b: any) => ({ id: b.id, topic_id: b.topic_id }))
     }
 
-    // Collect question ids: due question items first, then bank to fill.
     const selected: { reviewItemId: string | null; questionId: string; topicId: string }[] = []
     for (const item of dueQuestionItems) {
       if (item.question_id && selected.length < quizLimit) {
@@ -467,7 +602,7 @@ reviewsRouter.post(
         if (!q) return null
         return {
           id: s.reviewItemId ?? q.id,
-          kind: s.reviewItemId ? 'question' : 'question',
+          kind: 'question',
           question: q.question,
           options: q.options ?? null,
           correctIndex: q.correct_index ?? null,
@@ -482,7 +617,6 @@ reviewsRouter.post(
       })
       .filter(Boolean)
 
-    // Persist a quiz record so results can be attributed.
     const { data: quiz, error: quizError } = await supabaseAdmin
       .from('quizzes')
       .insert({
@@ -517,4 +651,3 @@ reviewsRouter.post(
     })
   }),
 )
-
