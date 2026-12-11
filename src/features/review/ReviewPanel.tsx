@@ -528,7 +528,7 @@ export function ReviewPanel() {
           {showingAnswer && !busy && (
             <div className="flex flex-col gap-2">
               <p className="tiny uppercase tracking-wide muted">How well did you know it?</p>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {RATINGS.map(({ value, label, key }) => {
                   const days = current?.intervalPreviews?.[value] ?? 1
                   const alreadyRated = ratings[current!.id] === value

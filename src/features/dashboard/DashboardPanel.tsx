@@ -31,7 +31,7 @@ const tooltipStyle = {
   background: 'rgba(15,26,46,.94)',
   border: '1px solid rgba(255,255,255,.18)',
   borderRadius: 12,
-  fontSize: 11,
+  fontSize: 13,
   color: '#fff',
   boxShadow: '0 12px 30px rgba(0,0,0,.45)',
 }
@@ -308,7 +308,7 @@ export function DashboardPanel() {
                       dataKey="date"
                       axisLine={false}
                       tickLine={false}
-                      tick={{ fill: 'rgba(255,255,255,.5)', fontSize: 9 }}
+                      tick={{ fill: 'rgba(255,255,255,.6)', fontSize: 13 }}
                       interval="preserveStartEnd"
                     />
                     <YAxis hide domain={[0, 100]} />
@@ -352,7 +352,7 @@ export function DashboardPanel() {
                       width={78}
                       axisLine={false}
                       tickLine={false}
-                      tick={{ fill: 'rgba(255,255,255,.66)', fontSize: 9 }}
+                      tick={{ fill: 'rgba(255,255,255,.7)', fontSize: 13 }}
                     />
                     <Tooltip
                       contentStyle={tooltipStyle}

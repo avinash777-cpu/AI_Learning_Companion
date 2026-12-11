@@ -49,7 +49,7 @@ export function AuthCard() {
     <section className="glass auth-card" aria-label="Account">
       <div className="sheet-handle md:hidden" aria-hidden="true" />
       <h2 className="text-base font-medium">{mode === 'signin' ? 'Sign in' : 'Create account'}</h2>
-      <p className="muted mt-1 text-xs">Your personal learning companion.</p>
+      <p className="muted mt-1 text-sm">Your personal learning companion.</p>
 
       <form className="mt-4 flex flex-col gap-3" onSubmit={handleSubmit}>
         <div>
@@ -86,7 +86,7 @@ export function AuthCard() {
         </div>
 
         {error && (
-          <p className="text-xs" style={{ color: 'var(--weak)' }} role="alert">
+          <p className="text-sm" style={{ color: 'var(--weak)' }} role="alert">
             {error}
           </p>
         )}
@@ -99,7 +99,7 @@ export function AuthCard() {
 
       <button
         type="button"
-        className="mt-3 w-full text-center text-xs muted transition-colors hover:text-white"
+        className="mt-3 w-full text-center text-sm muted transition-colors hover:text-white"
         onClick={() => {
           setMode((current) => (current === 'signin' ? 'signup' : 'signin'))
           setError(null)

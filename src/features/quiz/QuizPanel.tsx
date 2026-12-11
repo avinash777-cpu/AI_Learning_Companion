@@ -520,7 +520,7 @@ export function QuizPanel() {
 
           <div>
             <span className="label">Questions</span>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               {COUNTS.map((value) => (
                 <button
                   key={value}
@@ -540,7 +540,7 @@ export function QuizPanel() {
 
           <div>
             <span className="label">Difficulty</span>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               {DIFFICULTIES.map((value) => (
                 <button
                   key={value}

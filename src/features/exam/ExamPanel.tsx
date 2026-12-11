@@ -383,7 +383,7 @@ export function ExamPanel() {
             </div>
             <div className="mt-2 flex flex-col gap-2">
               <label className="label">Questions</label>
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {COUNTS.map((value) => (
                   <button
                     key={value}
@@ -397,7 +397,7 @@ export function ExamPanel() {
                 ))}
               </div>
               <label className="label mt-2 block">Duration (minutes)</label>
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {DURATIONS.map((value) => (
                   <button
                     key={value}
@@ -411,7 +411,7 @@ export function ExamPanel() {
                 ))}
               </div>
               <label className="label mt-2 block">Difficulty</label>
-              <div className="flex gap-1.5">
+              <div className="flex flex-wrap gap-1.5">
                 {DIFFICULTIES.map((d) => (
                   <button
                     key={d.value}
@@ -567,8 +567,8 @@ export function ExamPanel() {
             <span className="text-[10px] muted">Question {currentIndex + 1} of {questions.length}</span>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex gap-1" role="navigation" aria-label="Question navigator">
+          <div className="flex flex-col gap-2">
+            <div className="exam-nav flex flex-wrap gap-1.5" role="navigation" aria-label="Question navigator">
               {questions.map((q, i) => {
                 const answered = answers[q.id]?.trim().length > 0
                 const isFlagged = flagged.has(q.id)
@@ -579,7 +579,7 @@ export function ExamPanel() {
                     type="button"
                     aria-label={`Question ${i + 1}${answered ? ', answered' : ''}${isFlagged ? ', flagged' : ''}`}
                     onClick={() => goTo(i)}
-                    className={`h-6 w-6 shrink-0 rounded-full text-[10px] border transition-colors ${
+                    className={`h-10 w-10 shrink-0 rounded-full text-xs border transition-colors ${
                       isCurrent
                         ? 'border-amber bg-amber/20'
                         : answered
@@ -596,7 +596,7 @@ export function ExamPanel() {
                 )
               })}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
@@ -732,7 +732,7 @@ export function ExamPanel() {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3">
             <div className="glass-soft p-3">
               <p className="tiny uppercase tracking-wide muted">By topic</p>
               <div className="mt-2 flex flex-col gap-1.5">
