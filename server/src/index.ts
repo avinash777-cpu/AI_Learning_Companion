@@ -49,8 +49,10 @@ app.use(
         objectSrc: ["'none'"],
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:'],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        mediaSrc: ["'self'"],
         fontSrc: ["'self'", 'https://db.onlinewebfonts.com'],
+        workerSrc: ["'self'", 'blob:'],
         connectSrc: [
           "'self'",
           supabaseOrigin,
