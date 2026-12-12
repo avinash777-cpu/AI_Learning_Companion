@@ -2,7 +2,7 @@
   "name": "ai-assistant-server",
   "private": true,
   "version": "1.0.0",
-  "description": "Express + TypeScript API for AI Assistant",
+  "description": "Express + TypeScript API for LearnLens",
   "author": "Marumudi Avinash <avinash.marumudi777@gmail.com>",
   "license": "MIT",
   "repository": {

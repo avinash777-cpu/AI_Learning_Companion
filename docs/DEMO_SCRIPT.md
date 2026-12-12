@@ -1,4 +1,4 @@
-# AI Assistant — 5-Minute Demo Script
+# LearnLens — 5-Minute Demo Script
 
 ## Setup (before the demo)
 

@@ -1,8 +1,8 @@
-# AI Assistant — QA Report
+# LearnLens — QA Report
 
 ## Scope
 
-Full end-to-end QA of the AI Assistant (React/Vite frontend + Express/Supabase server), performed as a student would: sign up/login, upload documents, watch topic extraction and "Preparing your study material", open notes (normal and simple), chat with citations, generate and finish quizzes, view results/misconception diagnosis/level changes/Gaps/Roadmap/Dashboard, Review (due and new), exam planner, a 10-question exam through to the report, and document removal. Edge cases, security, and UI audit across three viewport sizes were also executed.
+Full end-to-end QA of LearnLens (React/Vite frontend + Express/Supabase server), performed as a student would: sign up/login, upload documents, watch topic extraction and "Preparing your study material", open notes (normal and simple), chat with citations, generate and finish quizzes, view results/misconception diagnosis/level changes/Gaps/Roadmap/Dashboard, Review (due and new), exam planner, a 10-question exam through to the report, and document removal. Edge cases, security, and UI audit across three viewport sizes were also executed.
 
 ## Environments
 

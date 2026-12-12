@@ -1,4 +1,4 @@
-# AI Assistant — Security
+# LearnLens — Security
 
 ## 1. Secrets status
 

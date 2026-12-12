@@ -1,4 +1,4 @@
-# AI Assistant
+# LearnLens
 
 AI study companion: an AI-powered personalized learning companion. Upload a PDF or PowerPoint, then ask questions with cited sources, take quizzes, detect knowledge gaps, follow a generated roadmap, and track progress on a dashboard.
 
