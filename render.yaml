@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: learnlens-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    region: singapore
+    env:
+      - key: NODE_ENV
+        value: production
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LLM_MODEL_FAST
+        sync: false
+      - key: LLM_MODEL_STRONG
+        sync: false
+      - key: EMBED_MODEL
+        sync: false
+      - key: EMBED_DIMENSIONS
+        sync: false
+      - key: EMBED_CONCURRENCY
+        sync: false
+      - key: EMBED_BATCH
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: MAX_UPLOAD_MB
+        sync: false
