@@ -14,7 +14,7 @@
     "dev": "concurrently -n web,api -c cyan,magenta \"vite\" \"npm --prefix server run dev\"",
     "dev:web": "vite",
     "dev:api": "npm --prefix server run dev",
-    "build": "tsc --noEmit && vite build && npm --prefix server run build",
+    "build": "tsc --noEmit && vite build",
     "build:web": "tsc --noEmit && vite build",
     "build:server": "npm --prefix server run build",
     "preview": "vite preview",
