@@ -7,20 +7,20 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
-*.local
-.vite
-coverage
-
-# Environment
+# Environment (never commit real env files; keep only the examples)
 .env
 .env.*
 !.env.example
 server/.env
 server/.env.*
 !server/.env.example
+
+# Dependencies and builds
+node_modules
+dist
+dist-ssr
+.vite
+coverage
 server/storage
 server/uploads
 
@@ -28,14 +28,17 @@ server/uploads
 .vscode/*
 !.vscode/extensions.json
 .idea
-.DS_Store
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
+.DS_Store
 
-# QA
+# QA and tooling output
 reports/
 .vercel
-.env*
+.env.local
+
+# Temp / scratch artifacts (kept out of the repo)
+/tmp*
