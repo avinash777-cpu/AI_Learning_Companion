@@ -1437,7 +1437,7 @@ html[data-perf='lite'] .top-bar-menu {
   position: fixed;
   z-index: 45;
   left: clamp(18px, 3vw, 46px);
-  bottom: 42px;
+  bottom: clamp(84px, 14vh, 110px);
   width: 340px;
   max-width: calc(100vw - 36px);
   padding: 20px;
@@ -1448,9 +1448,14 @@ html[data-perf='lite'] .top-bar-menu {
   flex-direction: column;
 }
 
+.auth-card .field {
+  padding-left: 46px;
+  padding-right: 46px;
+}
+
 @media (max-height: 700px) {
   .auth-card {
-    bottom: 28px;
+    bottom: clamp(76px, 13vh, 100px);
     max-height: min(68vh, 520px);
     padding: 16px;
   }
