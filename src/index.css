@@ -1049,7 +1049,7 @@ html[data-perf='lite'] .top-bar-menu {
   left: 50%;
   bottom: 106px;
   transform: translateX(-50%);
-  width: min(560px, 44vw);
+  width: min(560px, 44vw, 100vw - 556px);
   text-align: center;
   font-size: 18px;
   line-height: 1.4;
