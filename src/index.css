@@ -662,6 +662,63 @@ html[data-perf='lite'] .top-bar-menu {
   }
 }
 
+@media (max-height: 700px) {
+  .rail {
+    top: 12px;
+    bottom: 96px;
+    padding-top: 40px;
+    gap: 12px;
+  }
+  .rail-left {
+    bottom: 200px;
+  }
+  .rail-left .rail-card {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .rail-card-head {
+    padding: 12px 16px 8px;
+  }
+  .rail-card-body {
+    padding: 12px 16px 14px;
+  }
+  .center-caption {
+    bottom: 92px;
+    font-size: 16px;
+  }
+  .dock {
+    bottom: 20px;
+  }
+}
+
+@media (max-height: 640px) {
+  .rail {
+    top: 8px;
+    bottom: 88px;
+    padding-top: 32px;
+    gap: 10px;
+  }
+  .rail-left {
+    bottom: 180px;
+  }
+  .rail-card-head {
+    padding: 10px 14px 6px;
+  }
+  .rail-card-body {
+    padding: 10px 14px 12px;
+  }
+  .center-caption {
+    bottom: 84px;
+    font-size: 15px;
+  }
+  .dock {
+    bottom: 16px;
+  }
+  .rail-card-body {
+    font-size: 0.8125rem;
+  }
+}
+
 .topics-list {
   margin-top: 12px;
   display: flex;
@@ -1385,6 +1442,36 @@ html[data-perf='lite'] .top-bar-menu {
   max-width: calc(100vw - 36px);
   padding: 20px;
   animation: panel-in 200ms ease-out;
+  max-height: min(72vh, 640px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-height: 700px) {
+  .auth-card {
+    bottom: 28px;
+    max-height: min(68vh, 520px);
+    padding: 16px;
+  }
+  .auth-card .field {
+    height: 40px;
+  }
+  .auth-card .label {
+    font-size: 0.75rem;
+    margin-bottom: 4px;
+  }
+  .auth-card .btn {
+    min-height: 38px;
+    padding: 8px 14px;
+    font-size: 0.875rem;
+  }
+}
+
+@media (max-width: 767px) {
+  .auth-card {
+    max-height: min(75vh, 640px);
+  }
 }
 
 /* ---------- Bottom sheet (mobile) ---------- */
