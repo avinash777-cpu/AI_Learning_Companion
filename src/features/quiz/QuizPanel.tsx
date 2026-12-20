@@ -482,7 +482,7 @@ export function QuizPanel() {
       title="Quiz"
       icon={ListChecks}
       side="left"
-      onClose={closePanel}
+      center onClose={closePanel}
       headerExtra={
         phase === 'results' ? (
           <button type="button" className="btn btn-sm btn-ghost" onClick={reset}>

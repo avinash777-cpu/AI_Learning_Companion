@@ -343,7 +343,7 @@ export function ExamPanel() {
   const readyToStart = plan.title.trim().length > 0 && plan.documentIds.length > 0 && plan.topicIds.length > 0
 
   return (
-    <PanelShell title="Exam Simulator" icon={Clock} side="right" onClose={closePanel}>
+    <PanelShell title="Exam Simulator" icon={Clock} side="right" center onClose={closePanel}>
       {phase === 'setup' && (
         <div className="flex flex-col gap-4">
           <div className="glass-soft p-3">

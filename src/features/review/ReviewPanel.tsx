@@ -332,7 +332,7 @@ export function ReviewPanel() {
   const sessionProgress = sessionCardsState.length > 0 ? (index + 1) / sessionCardsState.length : 0
 
   return (
-    <PanelShell title="Review" icon={Clock} side="left" onClose={closePanel}>
+    <PanelShell title="Review" icon={Clock} side="left" center onClose={closePanel}>
       {phase === 'start' && (
         <div className="review-page flex flex-col gap-4">
           {busy ? (

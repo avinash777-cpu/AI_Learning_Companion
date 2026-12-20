@@ -8,6 +8,7 @@ export function PanelShell({
   side,
   wide = false,
   flush = false,
+  center = false,
   onClose,
   children,
   headerExtra,
@@ -17,13 +18,15 @@ export function PanelShell({
   side: 'left' | 'right'
   wide?: boolean
   flush?: boolean
+  /** Large tile in the middle of the screen with a dimmed backdrop. */
+  center?: boolean
   onClose: () => void
   children: ReactNode
   headerExtra?: ReactNode
 }) {
-  return (
+  const tile = (
     <section
-      className={`glass panel-host ${wide ? 'panel-wide' : ''}`}
+      className={`glass panel-host ${wide ? 'panel-wide' : ''} ${center ? 'panel-center' : ''}`.replace(/\s+/g, ' ').trim()}
       data-side={side}
       data-glass-panel
       aria-label={title}
@@ -43,5 +46,13 @@ export function PanelShell({
       </header>
       <div className={`panel-body ${flush ? 'panel-body-flush' : ''}`.trim()}>{children}</div>
     </section>
+  )
+
+  if (!center) return tile
+  return (
+    <>
+      <div className="panel-backdrop" aria-hidden="true" onClick={onClose} />
+      {tile}
+    </>
   )
 }

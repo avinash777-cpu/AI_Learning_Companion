@@ -3260,3 +3260,78 @@ h3 {
     display: none;
   }
 }
+
+
+/* ---------- Centered tile (notes, quiz, exam, flashcards) ---------- */
+
+.panel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  background: rgba(8, 8, 12, 0.5);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: backdrop-in 180ms ease-out;
+}
+
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.panel-host.panel-center,
+.panel-host.panel-center[data-side='left'],
+.panel-host.panel-center[data-side='right'] {
+  top: var(--rail-top);
+  bottom: 112px;
+  left: 50%;
+  right: auto;
+  width: clamp(340px, 58vw, 920px);
+  max-height: none;
+  z-index: 26;
+  animation: center-in 200ms ease-out;
+  transform: translateX(-50%);
+}
+
+@keyframes center-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+.panel-center .panel-head {
+  padding: 22px 32px 14px;
+}
+
+.panel-center .panel-title {
+  font-size: calc(var(--fs-panel-title) * 1.2);
+}
+
+.panel-center .panel-body {
+  padding: 8px 32px 28px;
+}
+
+.panel-center .panel-body > * {
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+@media (max-width: 767px) {
+  .panel-host.panel-center,
+  .panel-host.panel-center[data-side='left'],
+  .panel-host.panel-center[data-side='right'] {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-height: 88vh;
+    height: 88vh;
+    transform: none;
+    border-radius: 28px 28px 0 0;
+    animation: sheet-in 200ms ease-out;
+  }
+
+  .panel-center .panel-head { padding: 16px 18px 12px; }
+  .panel-center .panel-body { padding: 4px 18px calc(24px + env(safe-area-inset-bottom, 0px)); }
+}

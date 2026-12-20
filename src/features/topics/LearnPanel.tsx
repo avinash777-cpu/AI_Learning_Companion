@@ -134,7 +134,7 @@ export function LearnPanel() {
       title={topic?.name ?? 'Study notes'}
       icon={BookOpen}
       side="left"
-      onClose={closePanel}
+      center onClose={closePanel}
     >
       {!topic ? (
         <p className="text-xs muted">This topic is no longer available.</p>
