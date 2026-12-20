@@ -342,6 +342,14 @@ export function repairJson(text: string): unknown {
  * On invalid JSON it first attempts tolerant repair before retrying the model
  * once. Used for JSON tasks (topics, quizzes, roadmap).
  */
+/** True when any string in the parsed JSON is just a template placeholder such as "..." or "…". */
+export function hasPlaceholderText(value: unknown): boolean {
+  if (typeof value === 'string') return /^[\s.\u2026]*$/.test(value) && /[.\u2026]/.test(value)
+  if (Array.isArray(value)) return value.some(hasPlaceholderText)
+  if (value && typeof value === 'object') return Object.values(value).some(hasPlaceholderText)
+  return false
+}
+
 export async function completeJson<T extends z.ZodTypeAny>(
   messages: ChatMessage[],
   schema: T,
@@ -350,10 +358,11 @@ export async function completeJson<T extends z.ZodTypeAny>(
   const temperature = options.temperature ?? 0.2
   const maxTokens = Math.max(options.maxTokens ?? 2000, 2000)
   let lastError: unknown = null
+  let activeMessages = messages
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const content = await complete(messages, {
+      const content = await complete(activeMessages, {
         temperature,
         maxTokens,
         responseFormat: 'json_object',
@@ -369,6 +378,17 @@ export async function completeJson<T extends z.ZodTypeAny>(
       }
       if (data === undefined || data === null) {
         throw new Error('The model did not return JSON.')
+      }
+      if (hasPlaceholderText(data)) {
+        activeMessages = [
+          ...messages,
+          {
+            role: 'user',
+            content:
+              'Your previous answer contained placeholder text ("..."). Replace every "..." with real content written from the source text. Return ONLY the JSON.',
+          },
+        ]
+        throw new Error('The model returned placeholder text instead of content.')
       }
       const parsed = schema.safeParse(data)
       if (parsed.success) return parsed.data as z.infer<T>
