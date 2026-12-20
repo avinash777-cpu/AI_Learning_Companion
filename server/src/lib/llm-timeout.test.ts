@@ -9,7 +9,7 @@ import { after, before, describe, it } from 'node:test'
  * hang or stack retries when the provider stalls.
  */
 
-type Mode = 'ok' | 'hang' | 'rate_limit_once' | 'bad_json'
+type Mode = 'ok' | 'hang' | 'rate_limit_once' | 'bad_json' | 'long_topics'
 
 let mode: Mode = 'ok'
 let embeddingRequests = 0
@@ -51,7 +51,14 @@ before(async () => {
     if (req.url?.endsWith('/chat/completions')) {
       chatRequests += 1
       if (mode === 'hang') return
-      const content = mode === 'bad_json' ? 'not json at all' : '{"ok":true}'
+      const longTopics = JSON.stringify({
+        topics: Array.from({ length: 20 }, (_, i) => ({
+          name: `Topic ${i}`,
+          summary: 'x'.repeat(400),
+        })),
+      })
+      const content =
+        mode === 'bad_json' ? 'not json at all' : mode === 'long_topics' ? longTopics : '{"ok":true}'
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ choices: [{ message: { content } }] }))
       return
@@ -169,5 +176,15 @@ describe('embedding request body per provider', () => {
     assert.equal(lastEmbeddingBody.input_type, undefined)
     assert.equal(lastEmbeddingBody.dimensions, 8)
     assert.equal(lastEmbeddingBody.encoding_format, 'float')
+  })
+})
+
+describe('topic extraction tolerates imperfect model output', () => {
+  it('trims long summaries and caps the topic count instead of failing', async () => {
+    reset('long_topics')
+    const { extractTopics } = await import('./topics')
+    const topics = await extractTopics('some document text '.repeat(50))
+    assert.ok(topics.length >= 1 && topics.length <= 15)
+    assert.ok(topics.every((t) => t.summary.length <= 260))
   })
 })

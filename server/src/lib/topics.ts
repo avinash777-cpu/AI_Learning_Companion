@@ -14,16 +14,22 @@ export interface StoredTopic {
   summary: string | null
 }
 
+// Lenient on purpose: models often return summaries that are a bit too long or
+// a few extra topics. Trim/cap them instead of rejecting the whole answer.
 const topicsSchema = z.object({
   topics: z
     .array(
       z.object({
-        name: z.string().min(2).max(90),
-        summary: z.string().min(1).max(260),
+        name: z.string().transform((value) => value.trim().slice(0, 90)),
+        summary: z
+          .string()
+          .optional()
+          .default('')
+          .transform((value) => value.trim().slice(0, 260)),
       }),
     )
-    .min(1)
-    .max(15),
+    .transform((list) => list.filter((topic) => topic.name.length >= 2).slice(0, 15))
+    .refine((list) => list.length >= 1, 'No usable topics'),
 })
 
 function documentSample(text: string): string {
@@ -57,9 +63,11 @@ export async function extractTopics(fullText: string): Promise<TopicSpec[]> {
         { role: 'user', content: prompt },
       ],
       topicsSchema,
-      { temperature: 0.2, maxTokens: 2000, timeoutMs: 45_000, preferFast: true },
+      { temperature: 0.2, maxTokens: 4000, timeoutMs: 60_000, preferFast: true },
     )
-  } catch {
+  } catch (error) {
+    // Surface the real cause in the server logs instead of hiding it.
+    console.error('[topics] extractTopics real error:', (error as Error)?.message ?? error)
     throw new HttpError(502, 'The model returned malformed topics. Please retry processing.')
   }
 
@@ -69,7 +77,7 @@ export async function extractTopics(fullText: string): Promise<TopicSpec[]> {
     const key = topic.name.trim().toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    topics.push({ name: topic.name.trim(), summary: topic.summary.trim() })
+    topics.push({ name: topic.name.trim(), summary: topic.summary.trim() || topic.name.trim() })
   }
 
   if (topics.length === 0) {
