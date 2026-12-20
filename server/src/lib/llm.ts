@@ -78,6 +78,19 @@ function resolveModel(options: CompletionOptions): string {
   return env.LLM_MODEL
 }
 
+/**
+ * Extra request fields for the chat call. Reasoning models such as NVIDIA's
+ * nemotron spend the whole token budget "thinking" and return no answer, so
+ * thinking is switched off for them unless LLM_EXTRA_BODY says otherwise.
+ */
+export function extraBodyFor(model: string): Record<string, unknown> {
+  if (env.LLM_EXTRA_BODY) return env.LLM_EXTRA_BODY
+  if (/nvidia\.com/i.test(env.LLM_BASE_URL) && /nemotron/i.test(model)) {
+    return { chat_template_kwargs: { enable_thinking: false } }
+  }
+  return {}
+}
+
 export async function complete(
   messages: ChatMessage[],
   options: CompletionOptions = {},
@@ -85,8 +98,10 @@ export async function complete(
   let lastError: unknown = null
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
+      const model = resolveModel(options)
       const createBody: any = {
-        model: resolveModel(options),
+        ...extraBodyFor(model),
+        model,
         messages,
         temperature: options.temperature ?? 0.2,
         max_tokens: options.maxTokens ?? 1800,
@@ -98,10 +113,17 @@ export async function complete(
         llm.chat.completions.create(createBody),
         options.timeoutMs ?? 60_000,
       )
-      const message = completion.choices[0]?.message as
+      const choice = completion.choices[0]
+      const message = choice?.message as
         | { content: string | null; reasoning_content?: string | null }
         | undefined
-      const content = message?.content ?? message?.reasoning_content ?? ''
+      // The model's thinking text is not an answer; fail clearly instead of
+      // feeding it to the JSON parser.
+      if (!message?.content && choice?.finish_reason === 'length') {
+        console.error('[llm] model ran out of tokens before answering (finish_reason=length)')
+        throw new HttpError(502, 'The AI ran out of tokens before answering.')
+      }
+      const content = message?.content || message?.reasoning_content || ''
       if (!content) {
         throw new Error('The AI returned an empty response. Please try again.')
       }
@@ -130,8 +152,10 @@ export async function streamCompletion(
   options: CompletionOptions = {},
 ): Promise<string> {
   try {
+    const streamModel = resolveModel(options)
     const stream = await llm.chat.completions.create({
-      model: resolveModel(options),
+      ...extraBodyFor(streamModel),
+      model: streamModel,
       messages,
       temperature: options.temperature ?? 0.2,
       max_tokens: options.maxTokens ?? 900,

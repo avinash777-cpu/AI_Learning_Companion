@@ -16,6 +16,17 @@ function required(name: string): string {
   return value
 }
 
+function parseExtraBody(raw: string | undefined): Record<string, unknown> | null {
+  if (!raw || raw.trim() === '') return null
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+  } catch {
+    console.error('[server] LLM_EXTRA_BODY is not valid JSON; ignoring it.')
+    return null
+  }
+}
+
 const maxUploadMb = Number(process.env.MAX_UPLOAD_MB ?? 1024) || 1024
 
 // Per-minute fixed-window rate limits. Override with environment variables.
@@ -43,6 +54,9 @@ export const env = {
   // Faster model for JSON-heavy tasks (topics, notes, quiz, chat). Falls back
   // to LLM_MODEL when unset.
   LLM_MODEL_FAST: process.env.LLM_MODEL_FAST ?? null,
+  // Optional JSON merged into every chat request body, e.g. to switch off
+  // "thinking" on reasoning models. null = use the built-in default.
+  LLM_EXTRA_BODY: parseExtraBody(process.env.LLM_EXTRA_BODY),
   // Stronger model for short-answer grading and misconception diagnosis.
   // Falls back to LLM_MODEL_FAST then LLM_MODEL when unset.
   LLM_MODEL_STRONG: process.env.LLM_MODEL_STRONG ?? null,
