@@ -19,6 +19,8 @@ import type {
   TopicNote,
 } from './types'
 
+const PROCESS_TIMEOUT_MS = 180_000
+
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -51,10 +53,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  processDocument(documentId: string) {
+  processDocument(documentId: string, signal?: AbortSignal) {
     return request<{ ok: true; topics: number; chunks: number }>('/api/documents/process', {
       method: 'POST',
       body: JSON.stringify({ documentId }),
+      // Never leave the UI spinning forever if the API stalls.
+      signal: signal ?? AbortSignal.timeout(PROCESS_TIMEOUT_MS),
     })
   },
 

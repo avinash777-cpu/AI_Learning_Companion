@@ -175,6 +175,24 @@ documentsRouter.post(
         throw new HttpError(422, 'No readable text chunks were found in this file.')
       }
 
+      // Cap characters per chunk before embedding.
+      const MAX_CHUNK_CHARS = 2000
+      const trimmedChunks = chunks.map((chunk) => ({
+        ...chunk,
+        content: chunk.content.length > MAX_CHUNK_CHARS
+          ? chunk.content.slice(0, MAX_CHUNK_CHARS)
+          : chunk.content,
+      }))
+
+      // Embeddings do not depend on topics, so start them now and let them run
+      // while the topic LLM calls are in flight instead of one after the other.
+      const embeddingPromise = embed(
+        trimmedChunks.map((chunk) => chunk.content),
+        'passage',
+      )
+      // If another stage fails first, don't leave an unhandled rejection behind.
+      embeddingPromise.catch(() => undefined)
+
       const topicSpecs = await extractTopics(fullText).catch((error) => {
         stageError('topics', error)
       })
@@ -199,21 +217,9 @@ documentsRouter.post(
         stageError('assign_chunks', error)
       })
 
-      // Cap characters per chunk and retry embedding with smaller batches on failure
-      const MAX_CHUNK_CHARS = 2000
-      const trimmedChunks = chunks.map((chunk) => ({
-        ...chunk,
-        content: chunk.content.length > MAX_CHUNK_CHARS
-          ? chunk.content.slice(0, MAX_CHUNK_CHARS)
-          : chunk.content,
-      }))
-
       let embeddings: number[][]
       try {
-        embeddings = await embed(
-          trimmedChunks.map((chunk) => chunk.content),
-          'passage',
-        )
+        embeddings = await embeddingPromise
       } catch (error) {
         stageError('embedding', error)
       }
@@ -229,10 +235,14 @@ documentsRouter.post(
         embedding: vectorLiteral(embeddings[index]),
       }))
 
-      for (const batch of chunkArray(chunkRows, 50)) {
+      const insertGroups = chunkArray(chunkArray(chunkRows, 50), 3)
+      for (const group of insertGroups) {
         assertNotCancelled(documentId)
-        const { error: chunkError } = await supabaseAdmin.from('chunks').insert(batch)
-        if (chunkError) throw new HttpError(500, chunkError.message)
+        const results = await Promise.all(
+          group.map((batch) => supabaseAdmin.from('chunks').insert(batch)),
+        )
+        const failed = results.find((result) => result.error)
+        if (failed?.error) throw new HttpError(500, failed.error.message)
       }
 
       assertNotCancelled(documentId)

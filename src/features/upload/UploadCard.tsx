@@ -186,9 +186,15 @@ export function UploadCard() {
       setActiveDoc(id)
       await refreshDocuments()
 
-      await uploadWithProgress(path, file, session.access_token, (fraction) => {
-        setProgress((current) => ({ ...current, [id]: fraction }))
-      })
+      await uploadWithProgress(
+        path,
+        file,
+        session.access_token,
+        (fraction) => {
+          setProgress((current) => ({ ...current, [id]: fraction }))
+        },
+        controller.signal,
+      )
 
       clearTimeout(timeoutId)
 
@@ -203,8 +209,19 @@ export function UploadCard() {
       if (stillActive) await refreshTopics(id)
     } catch (error) {
       clearTimeout(timeoutId)
-      if ((error as Error).name === 'AbortError') {
+      const errorName = (error as Error).name
+      if (errorName === 'AbortError') {
+        await updateDoc(id, { status: 'failed', error: 'Upload was cancelled or timed out.' })
+        await refreshDocuments()
         addToast('error', 'Upload timed out. Please try a smaller file or check your connection.')
+      } else if (errorName === 'TimeoutError') {
+        // The server may still be working (e.g. waking from a cold start), so
+        // don't mark the document failed; just refresh its status.
+        await refreshDocuments()
+        addToast(
+          'error',
+          'Processing is taking longer than expected. The server may still be working, so check again in a minute.',
+        )
       } else {
         const message = (error as Error).message || 'Could not process this file.'
         await updateDoc(id, { status: 'failed', error: message })

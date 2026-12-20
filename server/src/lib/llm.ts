@@ -34,10 +34,26 @@ export interface ChatMessage {
   content: string
 }
 
+// The SDK defaults (10 minute timeout, 2 automatic retries) let one stalled
+// provider call hang an upload for many minutes. Keep every request bounded.
 export const llm = new OpenAI({
   baseURL: env.LLM_BASE_URL,
   apiKey: env.LLM_API_KEY,
+  timeout: 60_000,
+  maxRetries: 1,
 })
+
+// Embeddings may use their own provider. Falls back to the chat provider.
+const embedBaseUrl = env.EMBED_BASE_URL ?? env.LLM_BASE_URL
+const embedClient =
+  env.EMBED_BASE_URL || env.EMBED_API_KEY
+    ? new OpenAI({
+        baseURL: embedBaseUrl,
+        apiKey: env.EMBED_API_KEY ?? env.LLM_API_KEY,
+        timeout: 60_000,
+        maxRetries: 1,
+      })
+    : llm
 
 interface CompletionOptions {
   temperature?: number
@@ -161,6 +177,30 @@ function sanitizeForEmbedding(text: string): string {
 }
 
 /**
+ * Builds the embeddings request body. NVIDIA NIM needs input_type/truncate;
+ * other OpenAI-compatible providers (OpenAI, Gemini) reject unknown fields.
+ */
+export function buildEmbeddingBody(
+  baseUrl: string,
+  model: string,
+  input: string[],
+  inputType: 'passage' | 'query',
+  dimensions: number,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model,
+    input,
+    dimensions,
+    encoding_format: 'float',
+  }
+  if (/nvidia\.com/i.test(baseUrl)) {
+    body.input_type = inputType
+    body.truncate = 'END'
+  }
+  return body
+}
+
+/**
  * Batched embeddings against an OpenAI-compatible provider.
  * Batches are processed with concurrency (EMBED_CONCURRENCY) and 429 backoff
  * so large documents embed faster without hammering the endpoint.
@@ -184,31 +224,32 @@ export async function embed(
       const safeBatch = batch.map((text) => sanitizeForEmbedding(text) || ' ')
       let response: EmbeddingResponse | null = null
       let delayMs = 500
+      let timeouts = 0
       for (let attempt = 0; attempt < 4; attempt += 1) {
         try {
-          response = await (llm.embeddings.create as unknown as (body: {
-            model: string
-            input: string[]
-            input_type: 'passage' | 'query'
-            truncate: 'END'
-            dimensions: number
-            encoding_format: 'float'
-          }) => Promise<EmbeddingResponse>)({
-            model: env.EMBED_MODEL,
-            input: safeBatch,
-            input_type: inputType,
-            truncate: 'END',
-            dimensions: env.EMBED_DIMENSIONS,
-            encoding_format: 'float',
-          })
+          response = await (embedClient.embeddings.create as unknown as (
+            body: Record<string, unknown>,
+            options: { timeout: number; maxRetries: number },
+          ) => Promise<EmbeddingResponse>)(
+            buildEmbeddingBody(embedBaseUrl, env.EMBED_MODEL, safeBatch, inputType, env.EMBED_DIMENSIONS),
+            // Without a timeout a hung embedding call stalls the whole upload.
+            { timeout: env.EMBED_TIMEOUT_MS, maxRetries: 0 },
+          )
           break
         } catch (error) {
+          const status = (error as { status?: number } | null)?.status
           const msg = (error as Error)?.message ?? ''
-          if (msg.includes('429') || msg.includes('rate limit')) {
+          const isTimeout = /timed out|timeout|aborted/i.test(msg)
+          if (isTimeout) timeouts += 1
+          // A timeout is retried once at most; a hung endpoint won't recover by waiting.
+          const retryable =
+            status === 429 || (status !== undefined && status >= 500) || (isTimeout && timeouts < 2)
+          if (retryable && attempt < 3) {
             await new Promise((r) => setTimeout(r, delayMs))
             delayMs *= 2
             continue
           }
+          if (isTimeout) throw new HttpError(504, 'The AI took too long')
           translateLlmError(error)
         }
       }
@@ -334,6 +375,9 @@ export async function completeJson<T extends z.ZodTypeAny>(
       lastError = parsed.error
     } catch (error) {
       lastError = error
+      // A timeout or provider failure will not be fixed by asking again, and
+      // retrying doubles the wait. Only retry malformed/invalid JSON.
+      if (error instanceof HttpError) throw error
     }
   }
 

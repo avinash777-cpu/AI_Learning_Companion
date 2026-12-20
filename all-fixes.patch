@@ -1,0 +1,522 @@
+diff --git a/server/.env.example b/server/.env.example
+index 3a62d54..4e07db6 100644
+--- a/server/.env.example
++++ b/server/.env.example
+@@ -22,3 +22,7 @@ CLIENT_ORIGIN=http://localhost:5173
+ MAX_UPLOAD_MB=50
+ 
+ PORT=8787
++
++# Optional: use a different provider for embeddings (e.g. OpenAI or Gemini)
++# EMBED_BASE_URL=https://api.openai.com/v1
++# EMBED_API_KEY=
+diff --git a/server/package.json b/server/package.json
+index 5c9bd75..1832e54 100644
+--- a/server/package.json
++++ b/server/package.json
+@@ -13,7 +13,7 @@
+   "scripts": {
+     "dev": "tsx watch src/index.ts",
+     "build": "node_modules/.bin/tsc -p tsconfig.json",
+-    "test": "tsx --test src/lib/levels.test.ts src/lib/scheduler.test.ts src/lib/flashcards.test.ts src/lib/security.test.ts",
++    "test": "tsx --test src/lib/levels.test.ts src/lib/scheduler.test.ts src/lib/flashcards.test.ts src/lib/security.test.ts src/lib/llm-timeout.test.ts",
+     "start": "node dist/index.js"
+   },
+   "dependencies": {
+diff --git a/server/src/env.ts b/server/src/env.ts
+index b310721..66ceb3b 100644
+--- a/server/src/env.ts
++++ b/server/src/env.ts
+@@ -46,10 +46,15 @@ export const env = {
+   // Stronger model for short-answer grading and misconception diagnosis.
+   // Falls back to LLM_MODEL_FAST then LLM_MODEL when unset.
+   LLM_MODEL_STRONG: process.env.LLM_MODEL_STRONG ?? null,
++  // Embeddings can come from a different OpenAI-compatible provider than chat
++  // (e.g. OpenAI or Gemini) if NVIDIA's embedding service is down.
++  EMBED_BASE_URL: process.env.EMBED_BASE_URL ?? null,
++  EMBED_API_KEY: process.env.EMBED_API_KEY ?? null,
+   EMBED_MODEL: process.env.EMBED_MODEL ?? 'nvidia/nv-embedqa-e5-v5',
+   EMBED_DIMENSIONS: Number(process.env.EMBED_DIMENSIONS ?? 1024),
+   EMBED_CONCURRENCY: Number(process.env.EMBED_CONCURRENCY ?? 4),
+   EMBED_BATCH: Number(process.env.EMBED_BATCH ?? 32),
++  EMBED_TIMEOUT_MS: Number(process.env.EMBED_TIMEOUT_MS ?? 30_000) || 30_000,
+   CLIENT_ORIGIN: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
+   RATE_LIMIT_DOCUMENTS_PER_MIN: rateLimitEnv('DOCUMENTS_PER_MIN'),
+   RATE_LIMIT_CHAT_PER_MIN: rateLimitEnv('CHAT_PER_MIN'),
+diff --git a/server/src/lib/llm-timeout.test.ts b/server/src/lib/llm-timeout.test.ts
+new file mode 100644
+index 0000000..ba0ce45
+--- /dev/null
++++ b/server/src/lib/llm-timeout.test.ts
+@@ -0,0 +1,173 @@
++import assert from 'node:assert/strict'
++import http from 'node:http'
++import type { AddressInfo } from 'node:net'
++import { after, before, describe, it } from 'node:test'
++
++/**
++ * Regression tests for slow/hanging AI providers. A mock OpenAI-compatible
++ * server stands in for NVIDIA NIM so we can prove an upload can no longer
++ * hang or stack retries when the provider stalls.
++ */
++
++type Mode = 'ok' | 'hang' | 'rate_limit_once' | 'bad_json'
++
++let mode: Mode = 'ok'
++let embeddingRequests = 0
++let chatRequests = 0
++let server: http.Server
++let lastEmbeddingBody: any = null
++let llmModule: typeof import('./llm')
++let httpModule: typeof import('./http')
++
++function readBody(req: http.IncomingMessage): Promise<any> {
++  return new Promise((resolve) => {
++    let raw = ''
++    req.on('data', (chunk) => (raw += chunk))
++    req.on('end', () => resolve(raw ? JSON.parse(raw) : {}))
++  })
++}
++
++before(async () => {
++  server = http.createServer(async (req, res) => {
++    const body = await readBody(req)
++    if (req.url?.endsWith('/embeddings')) {
++      embeddingRequests += 1
++      lastEmbeddingBody = body
++      if (mode === 'hang') return // never respond
++      if (mode === 'rate_limit_once' && embeddingRequests === 1) {
++        res.writeHead(429, { 'content-type': 'application/json' })
++        res.end(JSON.stringify({ error: { message: '429 rate limit' } }))
++        return
++      }
++      const inputs: string[] = body.input ?? []
++      res.writeHead(200, { 'content-type': 'application/json' })
++      res.end(
++        JSON.stringify({
++          data: inputs.map((_, index) => ({ index, embedding: new Array(8).fill(0.1) })),
++        }),
++      )
++      return
++    }
++    if (req.url?.endsWith('/chat/completions')) {
++      chatRequests += 1
++      if (mode === 'hang') return
++      const content = mode === 'bad_json' ? 'not json at all' : '{"ok":true}'
++      res.writeHead(200, { 'content-type': 'application/json' })
++      res.end(JSON.stringify({ choices: [{ message: { content } }] }))
++      return
++    }
++    res.writeHead(404)
++    res.end()
++  })
++  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
++  const { port } = server.address() as AddressInfo
++
++  process.env.SUPABASE_URL ??= 'http://127.0.0.1:1'
++  process.env.SUPABASE_SERVICE_ROLE_KEY ??= 'test'
++  process.env.LLM_API_KEY = 'test'
++  process.env.LLM_BASE_URL = `http://127.0.0.1:${port}`
++  process.env.EMBED_DIMENSIONS = '8'
++  process.env.EMBED_TIMEOUT_MS = '400'
++  llmModule = await import('./llm')
++  httpModule = await import('./http')
++})
++
++after(() => {
++  server.closeAllConnections?.()
++  server.close()
++})
++
++function reset(next: Mode) {
++  mode = next
++  embeddingRequests = 0
++  chatRequests = 0
++}
++
++describe('embedding timeouts', () => {
++  it('embeds normally against a healthy provider', async () => {
++    reset('ok')
++    const result = await llmModule.embed(['a', 'b', 'c'], 'passage')
++    assert.equal(result.length, 3)
++    assert.equal(result[0].length, 8)
++  })
++
++  it('retries a 429 and then succeeds', async () => {
++    reset('rate_limit_once')
++    const result = await llmModule.embed(['a'], 'passage')
++    assert.equal(result.length, 1)
++    assert.equal(embeddingRequests, 2)
++  })
++
++  it('fails fast with a 504 when the provider hangs instead of stalling the upload', async () => {
++    reset('hang')
++    const started = Date.now()
++    await assert.rejects(
++      () => llmModule.embed(['a'], 'passage'),
++      (error: unknown) => error instanceof httpModule.HttpError && (error as any).status === 504,
++    )
++    const elapsed = Date.now() - started
++    // 2 attempts x 400ms timeout + one backoff; must be far below the old 10-minute SDK default.
++    assert.ok(elapsed < 5000, `expected to fail fast, took ${elapsed}ms`)
++    assert.equal(embeddingRequests, 2, 'a timeout is retried once, not four times')
++  })
++})
++
++describe('completion timeouts', () => {
++  const schema = (zodSchema: any) => zodSchema
++
++  it('does not retry a timed-out completion (no stacked waits)', async () => {
++    reset('hang')
++    const { z } = await import('zod')
++    const started = Date.now()
++    await assert.rejects(
++      () =>
++        llmModule.completeJson([{ role: 'user', content: 'hi' }], schema(z.object({ ok: z.boolean() })), {
++          timeoutMs: 400,
++        }),
++      (error: unknown) => error instanceof httpModule.HttpError && (error as any).status === 504,
++    )
++    const elapsed = Date.now() - started
++    assert.ok(elapsed < 3000, `expected a single bounded wait, took ${elapsed}ms`)
++    assert.equal(chatRequests, 1, 'must not re-ask the model after a timeout')
++  })
++
++  it('still retries once when the model returns malformed JSON', async () => {
++    reset('bad_json')
++    const { z } = await import('zod')
++    await assert.rejects(() =>
++      llmModule.completeJson([{ role: 'user', content: 'hi' }], z.object({ ok: z.boolean() })),
++    )
++    assert.equal(chatRequests, 2)
++  })
++
++  it('returns parsed JSON from a healthy provider', async () => {
++    reset('ok')
++    const { z } = await import('zod')
++    const data = await llmModule.completeJson(
++      [{ role: 'user', content: 'hi' }],
++      z.object({ ok: z.boolean() }),
++    )
++    assert.deepEqual(data, { ok: true })
++    assert.equal(chatRequests, 1)
++  })
++})
++
++describe('embedding request body per provider', () => {
++  it('sends NVIDIA-only fields only to NVIDIA', () => {
++    const nvidia = llmModule.buildEmbeddingBody('https://integrate.api.nvidia.com/v1', 'm', ['x'], 'passage', 1024)
++    assert.equal(nvidia.input_type, 'passage')
++    assert.equal(nvidia.truncate, 'END')
++    const other = llmModule.buildEmbeddingBody('https://api.openai.com/v1', 'm', ['x'], 'passage', 1024)
++    assert.equal('input_type' in other, false)
++    assert.equal('truncate' in other, false)
++    assert.equal(other.dimensions, 1024)
++  })
++
++  it('a non-NVIDIA endpoint receives a clean OpenAI-style body', async () => {
++    reset('ok')
++    await llmModule.embed(['hello'], 'query')
++    assert.equal(lastEmbeddingBody.input_type, undefined)
++    assert.equal(lastEmbeddingBody.dimensions, 8)
++    assert.equal(lastEmbeddingBody.encoding_format, 'float')
++  })
++})
+diff --git a/server/src/lib/llm.ts b/server/src/lib/llm.ts
+index 636020a..518f762 100644
+--- a/server/src/lib/llm.ts
++++ b/server/src/lib/llm.ts
+@@ -34,11 +34,27 @@ export interface ChatMessage {
+   content: string
+ }
+ 
++// The SDK defaults (10 minute timeout, 2 automatic retries) let one stalled
++// provider call hang an upload for many minutes. Keep every request bounded.
+ export const llm = new OpenAI({
+   baseURL: env.LLM_BASE_URL,
+   apiKey: env.LLM_API_KEY,
++  timeout: 60_000,
++  maxRetries: 1,
+ })
+ 
++// Embeddings may use their own provider. Falls back to the chat provider.
++const embedBaseUrl = env.EMBED_BASE_URL ?? env.LLM_BASE_URL
++const embedClient =
++  env.EMBED_BASE_URL || env.EMBED_API_KEY
++    ? new OpenAI({
++        baseURL: embedBaseUrl,
++        apiKey: env.EMBED_API_KEY ?? env.LLM_API_KEY,
++        timeout: 60_000,
++        maxRetries: 1,
++      })
++    : llm
++
+ interface CompletionOptions {
+   temperature?: number
+   maxTokens?: number
+@@ -160,6 +176,30 @@ function sanitizeForEmbedding(text: string): string {
+     .trim()
+ }
+ 
++/**
++ * Builds the embeddings request body. NVIDIA NIM needs input_type/truncate;
++ * other OpenAI-compatible providers (OpenAI, Gemini) reject unknown fields.
++ */
++export function buildEmbeddingBody(
++  baseUrl: string,
++  model: string,
++  input: string[],
++  inputType: 'passage' | 'query',
++  dimensions: number,
++): Record<string, unknown> {
++  const body: Record<string, unknown> = {
++    model,
++    input,
++    dimensions,
++    encoding_format: 'float',
++  }
++  if (/nvidia\.com/i.test(baseUrl)) {
++    body.input_type = inputType
++    body.truncate = 'END'
++  }
++  return body
++}
++
+ /**
+  * Batched embeddings against an OpenAI-compatible provider.
+  * Batches are processed with concurrency (EMBED_CONCURRENCY) and 429 backoff
+@@ -184,31 +224,32 @@ export async function embed(
+       const safeBatch = batch.map((text) => sanitizeForEmbedding(text) || ' ')
+       let response: EmbeddingResponse | null = null
+       let delayMs = 500
++      let timeouts = 0
+       for (let attempt = 0; attempt < 4; attempt += 1) {
+         try {
+-          response = await (llm.embeddings.create as unknown as (body: {
+-            model: string
+-            input: string[]
+-            input_type: 'passage' | 'query'
+-            truncate: 'END'
+-            dimensions: number
+-            encoding_format: 'float'
+-          }) => Promise<EmbeddingResponse>)({
+-            model: env.EMBED_MODEL,
+-            input: safeBatch,
+-            input_type: inputType,
+-            truncate: 'END',
+-            dimensions: env.EMBED_DIMENSIONS,
+-            encoding_format: 'float',
+-          })
++          response = await (embedClient.embeddings.create as unknown as (
++            body: Record<string, unknown>,
++            options: { timeout: number; maxRetries: number },
++          ) => Promise<EmbeddingResponse>)(
++            buildEmbeddingBody(embedBaseUrl, env.EMBED_MODEL, safeBatch, inputType, env.EMBED_DIMENSIONS),
++            // Without a timeout a hung embedding call stalls the whole upload.
++            { timeout: env.EMBED_TIMEOUT_MS, maxRetries: 0 },
++          )
+           break
+         } catch (error) {
++          const status = (error as { status?: number } | null)?.status
+           const msg = (error as Error)?.message ?? ''
+-          if (msg.includes('429') || msg.includes('rate limit')) {
++          const isTimeout = /timed out|timeout|aborted/i.test(msg)
++          if (isTimeout) timeouts += 1
++          // A timeout is retried once at most; a hung endpoint won't recover by waiting.
++          const retryable =
++            status === 429 || (status !== undefined && status >= 500) || (isTimeout && timeouts < 2)
++          if (retryable && attempt < 3) {
+             await new Promise((r) => setTimeout(r, delayMs))
+             delayMs *= 2
+             continue
+           }
++          if (isTimeout) throw new HttpError(504, 'The AI took too long')
+           translateLlmError(error)
+         }
+       }
+@@ -334,6 +375,9 @@ export async function completeJson<T extends z.ZodTypeAny>(
+       lastError = parsed.error
+     } catch (error) {
+       lastError = error
++      // A timeout or provider failure will not be fixed by asking again, and
++      // retrying doubles the wait. Only retry malformed/invalid JSON.
++      if (error instanceof HttpError) throw error
+     }
+   }
+ 
+diff --git a/server/src/lib/topics.ts b/server/src/lib/topics.ts
+index 0680462..63b3ecc 100644
+--- a/server/src/lib/topics.ts
++++ b/server/src/lib/topics.ts
+@@ -57,7 +57,7 @@ export async function extractTopics(fullText: string): Promise<TopicSpec[]> {
+         { role: 'user', content: prompt },
+       ],
+       topicsSchema,
+-      { temperature: 0.2, maxTokens: 2000 },
++      { temperature: 0.2, maxTokens: 2000, timeoutMs: 45_000, preferFast: true },
+     )
+   } catch {
+     throw new HttpError(502, 'The model returned malformed topics. Please retry processing.')
+@@ -154,7 +154,7 @@ export async function assignChunks(
+         { role: 'user', content: prompt },
+       ],
+       assignmentSchema,
+-      { temperature: 0.2, maxTokens: 2200 },
++      { temperature: 0.2, maxTokens: 2200, timeoutMs: 45_000, preferFast: true },
+     )
+     for (const assignment of data.assignments) {
+       if (assignment.index < 0 || assignment.index >= limited.length) continue
+diff --git a/server/src/routes/documents.ts b/server/src/routes/documents.ts
+index 6d0836c..a7dedae 100644
+--- a/server/src/routes/documents.ts
++++ b/server/src/routes/documents.ts
+@@ -175,6 +175,24 @@ documentsRouter.post(
+         throw new HttpError(422, 'No readable text chunks were found in this file.')
+       }
+ 
++      // Cap characters per chunk before embedding.
++      const MAX_CHUNK_CHARS = 2000
++      const trimmedChunks = chunks.map((chunk) => ({
++        ...chunk,
++        content: chunk.content.length > MAX_CHUNK_CHARS
++          ? chunk.content.slice(0, MAX_CHUNK_CHARS)
++          : chunk.content,
++      }))
++
++      // Embeddings do not depend on topics, so start them now and let them run
++      // while the topic LLM calls are in flight instead of one after the other.
++      const embeddingPromise = embed(
++        trimmedChunks.map((chunk) => chunk.content),
++        'passage',
++      )
++      // If another stage fails first, don't leave an unhandled rejection behind.
++      embeddingPromise.catch(() => undefined)
++
+       const topicSpecs = await extractTopics(fullText).catch((error) => {
+         stageError('topics', error)
+       })
+@@ -199,21 +217,9 @@ documentsRouter.post(
+         stageError('assign_chunks', error)
+       })
+ 
+-      // Cap characters per chunk and retry embedding with smaller batches on failure
+-      const MAX_CHUNK_CHARS = 2000
+-      const trimmedChunks = chunks.map((chunk) => ({
+-        ...chunk,
+-        content: chunk.content.length > MAX_CHUNK_CHARS
+-          ? chunk.content.slice(0, MAX_CHUNK_CHARS)
+-          : chunk.content,
+-      }))
+-
+       let embeddings: number[][]
+       try {
+-        embeddings = await embed(
+-          trimmedChunks.map((chunk) => chunk.content),
+-          'passage',
+-        )
++        embeddings = await embeddingPromise
+       } catch (error) {
+         stageError('embedding', error)
+       }
+@@ -229,10 +235,14 @@ documentsRouter.post(
+         embedding: vectorLiteral(embeddings[index]),
+       }))
+ 
+-      for (const batch of chunkArray(chunkRows, 50)) {
++      const insertGroups = chunkArray(chunkArray(chunkRows, 50), 3)
++      for (const group of insertGroups) {
+         assertNotCancelled(documentId)
+-        const { error: chunkError } = await supabaseAdmin.from('chunks').insert(batch)
+-        if (chunkError) throw new HttpError(500, chunkError.message)
++        const results = await Promise.all(
++          group.map((batch) => supabaseAdmin.from('chunks').insert(batch)),
++        )
++        const failed = results.find((result) => result.error)
++        if (failed?.error) throw new HttpError(500, failed.error.message)
+       }
+ 
+       assertNotCancelled(documentId)
+diff --git a/src/features/upload/UploadCard.tsx b/src/features/upload/UploadCard.tsx
+index 7cd4a0e..512d95b 100644
+--- a/src/features/upload/UploadCard.tsx
++++ b/src/features/upload/UploadCard.tsx
+@@ -186,9 +186,15 @@ export function UploadCard() {
+       setActiveDoc(id)
+       await refreshDocuments()
+ 
+-      await uploadWithProgress(path, file, session.access_token, (fraction) => {
+-        setProgress((current) => ({ ...current, [id]: fraction }))
+-      })
++      await uploadWithProgress(
++        path,
++        file,
++        session.access_token,
++        (fraction) => {
++          setProgress((current) => ({ ...current, [id]: fraction }))
++        },
++        controller.signal,
++      )
+ 
+       clearTimeout(timeoutId)
+ 
+@@ -203,8 +209,19 @@ export function UploadCard() {
+       if (stillActive) await refreshTopics(id)
+     } catch (error) {
+       clearTimeout(timeoutId)
+-      if ((error as Error).name === 'AbortError') {
++      const errorName = (error as Error).name
++      if (errorName === 'AbortError') {
++        await updateDoc(id, { status: 'failed', error: 'Upload was cancelled or timed out.' })
++        await refreshDocuments()
+         addToast('error', 'Upload timed out. Please try a smaller file or check your connection.')
++      } else if (errorName === 'TimeoutError') {
++        // The server may still be working (e.g. waking from a cold start), so
++        // don't mark the document failed; just refresh its status.
++        await refreshDocuments()
++        addToast(
++          'error',
++          'Processing is taking longer than expected. The server may still be working, so check again in a minute.',
++        )
+       } else {
+         const message = (error as Error).message || 'Could not process this file.'
+         await updateDoc(id, { status: 'failed', error: message })
+diff --git a/src/lib/api.ts b/src/lib/api.ts
+index d1c82ae..ae230d8 100644
+--- a/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -19,6 +19,8 @@ import type {
+   TopicNote,
+ } from './types'
+ 
++const PROCESS_TIMEOUT_MS = 180_000
++
+ const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
+ 
+ async function authHeaders(): Promise<Record<string, string>> {
+@@ -51,10 +53,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+ }
+ 
+ export const api = {
+-  processDocument(documentId: string) {
++  processDocument(documentId: string, signal?: AbortSignal) {
+     return request<{ ok: true; topics: number; chunks: number }>('/api/documents/process', {
+       method: 'POST',
+       body: JSON.stringify({ documentId }),
++      // Never leave the UI spinning forever if the API stalls.
++      signal: signal ?? AbortSignal.timeout(PROCESS_TIMEOUT_MS),
+     })
+   },
+ 
+diff --git a/src/lib/supabase.ts b/src/lib/supabase.ts
+index fdeecf9..a8a8c6a 100644
+--- a/src/lib/supabase.ts
++++ b/src/lib/supabase.ts
+@@ -49,7 +49,7 @@ export function uploadWithProgress(
+         'abort',
+         () => {
+           xhr.abort()
+-          reject(new Error('AbortError'))
++          reject(new DOMException('Upload cancelled', 'AbortError'))
+         },
+         { once: true },
+       )

@@ -46,10 +46,15 @@ export const env = {
   // Stronger model for short-answer grading and misconception diagnosis.
   // Falls back to LLM_MODEL_FAST then LLM_MODEL when unset.
   LLM_MODEL_STRONG: process.env.LLM_MODEL_STRONG ?? null,
+  // Embeddings can come from a different OpenAI-compatible provider than chat
+  // (e.g. OpenAI or Gemini) if NVIDIA's embedding service is down.
+  EMBED_BASE_URL: process.env.EMBED_BASE_URL ?? null,
+  EMBED_API_KEY: process.env.EMBED_API_KEY ?? null,
   EMBED_MODEL: process.env.EMBED_MODEL ?? 'nvidia/nv-embedqa-e5-v5',
   EMBED_DIMENSIONS: Number(process.env.EMBED_DIMENSIONS ?? 1024),
   EMBED_CONCURRENCY: Number(process.env.EMBED_CONCURRENCY ?? 4),
   EMBED_BATCH: Number(process.env.EMBED_BATCH ?? 32),
+  EMBED_TIMEOUT_MS: Number(process.env.EMBED_TIMEOUT_MS ?? 30_000) || 30_000,
   CLIENT_ORIGIN: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
   RATE_LIMIT_DOCUMENTS_PER_MIN: rateLimitEnv('DOCUMENTS_PER_MIN'),
   RATE_LIMIT_CHAT_PER_MIN: rateLimitEnv('CHAT_PER_MIN'),

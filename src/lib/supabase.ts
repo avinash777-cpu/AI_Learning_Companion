@@ -49,7 +49,7 @@ export function uploadWithProgress(
         'abort',
         () => {
           xhr.abort()
-          reject(new Error('AbortError'))
+          reject(new DOMException('Upload cancelled', 'AbortError'))
         },
         { once: true },
       )

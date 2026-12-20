@@ -57,7 +57,7 @@ export async function extractTopics(fullText: string): Promise<TopicSpec[]> {
         { role: 'user', content: prompt },
       ],
       topicsSchema,
-      { temperature: 0.2, maxTokens: 2000 },
+      { temperature: 0.2, maxTokens: 2000, timeoutMs: 45_000, preferFast: true },
     )
   } catch {
     throw new HttpError(502, 'The model returned malformed topics. Please retry processing.')
@@ -154,7 +154,7 @@ export async function assignChunks(
         { role: 'user', content: prompt },
       ],
       assignmentSchema,
-      { temperature: 0.2, maxTokens: 2200 },
+      { temperature: 0.2, maxTokens: 2200, timeoutMs: 45_000, preferFast: true },
     )
     for (const assignment of data.assignments) {
       if (assignment.index < 0 || assignment.index >= limited.length) continue
