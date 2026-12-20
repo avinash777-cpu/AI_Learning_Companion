@@ -401,6 +401,10 @@ export async function completeJson<T extends z.ZodTypeAny>(
     }
   }
 
+  console.error(
+    '[llm] completeJson failed:',
+    lastError instanceof Error ? lastError.message.slice(0, 400) : String(lastError).slice(0, 400),
+  )
   throw lastError ?? new Error('The model returned invalid JSON.')
 }
 

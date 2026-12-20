@@ -114,6 +114,7 @@ export async function generateNotes(input: {
       { temperature: 0.2, maxTokens: 1200, timeoutMs: 45_000, preferFast: true },
     )
   } catch (error) {
+    console.error('[notes] generation failed:', error instanceof Error ? error.message.slice(0, 400) : error)
     if (error instanceof HttpError) throw error
     throw new HttpError(
       502,
